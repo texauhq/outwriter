@@ -15,7 +15,7 @@ Every release automatically includes:
 Verify build provenance with the GitHub CLI:
 
 ```bash
-gh attestation verify OutWriter_0.1.0_aarch64.dmg -R vicky002/outwriter
+gh attestation verify OutWriter-macos-aarch64.dmg -R vicky002/outwriter
 ```
 
 Verify file integrity against `SHA256SUMS.txt`:

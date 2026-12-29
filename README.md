@@ -6,15 +6,17 @@ It runs directly against your existing local `claude`, `codex`, and `gemini` CLI
 
 ## Downloads & Platform Support
 
-Download the latest desktop installers (`v0.1.0`) from [GitHub Releases](https://github.com/vicky002/outwriter/releases/latest):
+[![Latest Release](https://img.shields.io/github/v/release/vicky002/outwriter?display_name=tag)](https://github.com/vicky002/outwriter/releases/latest)
+
+These links always point to the [latest GitHub Release](https://github.com/vicky002/outwriter/releases/latest):
 
 | Platform | Architecture / Installer | Direct Download |
 | --- | --- | --- |
-| macOS (Apple Silicon, M1-M4) | `aarch64` `.dmg` | [OutWriter_0.1.0_aarch64.dmg](https://github.com/vicky002/outwriter/releases/download/v0.1.0/OutWriter_0.1.0_aarch64.dmg) |
-| macOS (Intel) | `x86_64` `.dmg` | [OutWriter_0.1.0_x64.dmg](https://github.com/vicky002/outwriter/releases/download/v0.1.0/OutWriter_0.1.0_x64.dmg) |
-| Windows | `x64` Installer (`.exe`) | [OutWriter_0.1.0_x64-setup.exe](https://github.com/vicky002/outwriter/releases/download/v0.1.0/OutWriter_0.1.0_x64-setup.exe) |
-| Windows | `x64` MSI (`.msi`) | [OutWriter_0.1.0_x64_en-US.msi](https://github.com/vicky002/outwriter/releases/download/v0.1.0/OutWriter_0.1.0_x64_en-US.msi) |
-| Verification | Checksums | [SHA256SUMS.txt](https://github.com/vicky002/outwriter/releases/download/v0.1.0/SHA256SUMS.txt) |
+| macOS (Apple Silicon, M1-M4) | `aarch64` `.dmg` | [OutWriter-macos-aarch64.dmg](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-macos-aarch64.dmg) |
+| macOS (Intel) | `x86_64` `.dmg` | [OutWriter-macos-x64.dmg](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-macos-x64.dmg) |
+| Windows | `x64` Installer (`.exe`) | [OutWriter-windows-x64-setup.exe](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-windows-x64-setup.exe) |
+| Windows | `x64` MSI (`.msi`) | [OutWriter-windows-x64.msi](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-windows-x64.msi) |
+| Verification | Checksums | [SHA256SUMS.txt](https://github.com/vicky002/outwriter/releases/latest/download/SHA256SUMS.txt) |
 
 GitHub Actions (`.github/workflows/build.yml`) builds these installers on every `v*` tag, attaches `SHA256SUMS.txt` and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
 

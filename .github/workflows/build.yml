@@ -16,10 +16,15 @@ permissions:
 jobs:
   test:
     name: TypeScript, Vitest & Rust Workspace Verification
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libdbus-1-dev pkg-config
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -273,21 +278,29 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
-          merge-multiple: true
 
       - name: Flatten release installers & generate SHA256SUMS.txt
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist-release
-          find release-artifacts -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \) -exec cp -v {} dist-release/ \;
-          dmg_count=$(find dist-release -maxdepth 1 -type f -name '*.dmg' | wc -l)
-          msi_count=$(find dist-release -maxdepth 1 -type f -name '*.msi' | wc -l)
-          exe_count=$(find dist-release -maxdepth 1 -type f -name '*.exe' | wc -l)
-          test "$dmg_count" -ge 2
-          test "$msi_count" -ge 1
-          test "$exe_count" -ge 1
-          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+
+          ARM_DMG=$(find release-artifacts/outwriter-desktop-aarch64-apple-darwin -type f -name '*.dmg' | head -n 1)
+          X64_DMG=$(find release-artifacts/outwriter-desktop-x86_64-apple-darwin -type f -name '*.dmg' | head -n 1)
+          WIN_EXE=$(find release-artifacts/outwriter-desktop-x86_64-pc-windows-msvc -type f -name '*.exe' | head -n 1)
+          WIN_MSI=$(find release-artifacts/outwriter-desktop-x86_64-pc-windows-msvc -type f -name '*.msi' | head -n 1)
+
+          test -s "$ARM_DMG"
+          test -s "$X64_DMG"
+          test -s "$WIN_EXE"
+          test -s "$WIN_MSI"
+
+          cp -v "$ARM_DMG" dist-release/OutWriter-macos-aarch64.dmg
+          cp -v "$X64_DMG" dist-release/OutWriter-macos-x64.dmg
+          cp -v "$WIN_EXE" dist-release/OutWriter-windows-x64-setup.exe
+          cp -v "$WIN_MSI" dist-release/OutWriter-windows-x64.msi
+
+          (cd dist-release && sha256sum OutWriter-* > SHA256SUMS.txt)
           cat dist-release/SHA256SUMS.txt
 
       - name: Attest Build Provenance (Sigstore / SLSA)
@@ -320,9 +333,10 @@ jobs:
           cat > release-notes.md <<EOF
           ## OutWriter Desktop Installers
 
-          - **macOS (Apple Silicon `aarch64`)**: `.dmg`
-          - **macOS (Intel `x86_64`)**: `.dmg`
-          - **Windows (`x64`)**: `.msi` and `-setup.exe`
+          - **macOS (Apple Silicon `aarch64`)**: `OutWriter-macos-aarch64.dmg`
+          - **macOS (Intel `x86_64`)**: `OutWriter-macos-x64.dmg`
+          - **Windows (`x64` Installer)**: `OutWriter-windows-x64-setup.exe`
+          - **Windows (`x64` MSI)**: `OutWriter-windows-x64.msi`
           - **Checksums**: `SHA256SUMS.txt`
 
           ## Signing & Verification
