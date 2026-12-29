@@ -4,32 +4,42 @@ import {
   BarChart3,
   Calendar,
   CheckCircle2,
+  Circle,
   ExternalLink,
   RefreshCw,
+  Search,
   Sparkles,
   TrendingUp,
+  X,
 } from "lucide-react";
 import { NavView } from "../App";
 import {
   Article,
   CitationSummaryMatrix,
+  GscConnection,
   GscPageMetric,
   ImprovementTask,
   KeywordRecord,
   Product,
+  ProviderHealth,
   ScheduledKeyword,
   formatError,
   ipc,
 } from "../lib/ipc";
+import { SettingsTab } from "./SettingsView";
 
 interface HomeViewProps {
   product: Product;
-  onNavigate: (view: NavView) => void;
+  providers: ProviderHealth[];
+  hasLocalModel: boolean;
+  onNavigate: (view: NavView, settingsTab?: SettingsTab) => void;
   onOpenArticle: (article: Article) => void;
 }
 
 export default function HomeView({
   product,
+  providers,
+  hasLocalModel,
   onNavigate,
   onOpenArticle,
 }: HomeViewProps): React.ReactElement {
@@ -39,25 +49,62 @@ export default function HomeView({
   const [stored, setStored] = useState<KeywordRecord[]>([]);
   const [improvements, setImprovements] = useState<ImprovementTask[]>([]);
   const [citations, setCitations] = useState<CitationSummaryMatrix | null>(null);
+  const [factsCount, setFactsCount] = useState<number>(0);
+  const [integrationsCount, setIntegrationsCount] = useState<number>(0);
+  const [gscConnection, setGscConnection] = useState<GscConnection | null>(
+    null
+  );
+  const [checklistLoaded, setChecklistLoaded] = useState<boolean>(false);
+  const [checklistDismissed, setChecklistDismissed] = useState<boolean>(() => {
+    try {
+      return (
+        window.localStorage.getItem(
+          `outwriter.checklist.dismissed.${product.id}`
+        ) === "1"
+      );
+    } catch {
+      return false;
+    }
+  });
   const [syncing, setSyncing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    try {
+      setChecklistDismissed(
+        window.localStorage.getItem(
+          `outwriter.checklist.dismissed.${product.id}`
+        ) === "1"
+      );
+    } catch {
+      setChecklistDismissed(false);
+    }
+  }, [product.id]);
+
   const loadDashboard = useCallback(async () => {
     try {
-      const [m, arts, cal, backlog, imps, cits] = await Promise.all([
-        ipc.listGscMetrics(product.id),
-        ipc.listArticles(product.id),
-        ipc.listCalendar(product.id),
-        ipc.listStoredKeywords(product.id),
-        ipc.listImprovements(product.id),
-        ipc.listCitations(product.id),
-      ]);
+      const [m, arts, cal, backlog, imps, cits, facts, intgs, gscConn] =
+        await Promise.all([
+          ipc.listGscMetrics(product.id),
+          ipc.listArticles(product.id),
+          ipc.listCalendar(product.id),
+          ipc.listStoredKeywords(product.id),
+          ipc.listImprovements(product.id),
+          ipc.listCitations(product.id),
+          ipc.listFacts(product.id, null, false, null),
+          ipc.listIntegrations(product.id),
+          ipc.getGscConnection(product.id),
+        ]);
       setMetrics(m);
       setArticles(arts);
       setScheduled(cal);
       setStored(backlog);
       setImprovements(imps);
       setCitations(cits);
+      setFactsCount(facts.length);
+      setIntegrationsCount(intgs.length);
+      setGscConnection(gscConn);
+      setChecklistLoaded(true);
     } catch (err) {
       setErrorMessage(formatError(err));
     }
@@ -136,15 +183,28 @@ export default function HomeView({
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleSyncGsc}
-            disabled={syncing}
-            className="ow-btn-secondary"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Syncing GSC..." : "Sync GSC 28d"}
-          </button>
+          {gscConnection ? (
+            <button
+              type="button"
+              onClick={handleSyncGsc}
+              disabled={syncing}
+              className="ow-btn-secondary"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+              />
+              {syncing ? "Syncing GSC..." : "Sync GSC 28d"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigate("settings", "gsc")}
+              className="ow-btn-secondary"
+            >
+              <Search className="h-3.5 w-3.5" />
+              Connect GSC
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate("planner")}
@@ -155,6 +215,115 @@ export default function HomeView({
           </button>
         </div>
       </div>
+
+      {/* Dismissible Setup Checklist */}
+      {checklistLoaded &&
+        !checklistDismissed &&
+        (() => {
+          const aiReady =
+            hasLocalModel || providers.some((p) => p.ready || p.available);
+          const steps = [
+            {
+              id: "ai",
+              label: "Verify AI CLI or local model",
+              done: aiReady,
+              cta: "Configure AI",
+              action: () => onNavigate("integrations"),
+            },
+            {
+              id: "knowledge",
+              label: "Crawl website into Business Knowledge",
+              done: factsCount > 0,
+              cta: "Crawl Website",
+              action: () => onNavigate("knowledge"),
+            },
+            {
+              id: "design",
+              label: "Extract DESIGN.md brand visual system",
+              done: Boolean(product.design_md?.trim()),
+              cta: "Extract DESIGN.md",
+              action: () => onNavigate("settings", "publishing"),
+            },
+            {
+              id: "publisher",
+              label: "Configure CMS or Markdown publisher",
+              done: integrationsCount > 0,
+              cta: "Add Publisher",
+              action: () => onNavigate("integrations"),
+            },
+            {
+              id: "gsc",
+              label: "Connect Google Search Console (optional)",
+              done: Boolean(gscConnection),
+              cta: "Connect GSC",
+              action: () => onNavigate("settings", "gsc"),
+            },
+          ];
+          const completedCount = steps.filter((s) => s.done).length;
+          if (completedCount === steps.length) return null;
+          return (
+            <div className="rounded-xl border border-[#4a3fd6]/25 bg-white p-4 shadow-xs">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Workspace Setup Checklist ({completedCount}/{steps.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Complete these steps so OutWriter writes grounded, brand-matched articles for {product.name}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss setup checklist"
+                  onClick={() => {
+                    setChecklistDismissed(true);
+                    try {
+                      window.localStorage.setItem(
+                        `outwriter.checklist.dismissed.${product.id}`,
+                        "1"
+                      );
+                    } catch {
+                      // ignore storage error
+                    }
+                  }}
+                  className="ow-btn-icon"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {steps.map((s) => (
+                  <div
+                    key={s.id}
+                    className={`flex flex-col justify-between gap-2 rounded-lg border p-3 text-xs ${
+                      s.done
+                        ? "border-emerald-200 bg-emerald-50/50 text-emerald-900"
+                        : "border-slate-200 bg-slate-50/70 text-slate-800"
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      {s.done ? (
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      ) : (
+                        <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      )}
+                      <span className="font-medium leading-snug">{s.label}</span>
+                    </div>
+                    {!s.done && (
+                      <button
+                        type="button"
+                        onClick={s.action}
+                        className="text-left text-[11px] font-semibold text-[#4a3fd6] hover:underline"
+                      >
+                        {s.cta} →
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
       {errorMessage && (
         <div
@@ -225,14 +394,22 @@ export default function HomeView({
           <div className="mt-2 text-2xl font-bold text-slate-900">
             {improvements.length}
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate("improvements")}
-            className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#4a3fd6] hover:underline"
-          >
-            Review striking-distance posts
-            <ArrowUpRight className="h-3 w-3" />
-          </button>
+          {improvements.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => onNavigate("improvements")}
+              className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#4a3fd6] hover:underline"
+            >
+              Review striking-distance posts
+              <ArrowUpRight className="h-3 w-3" />
+            </button>
+          ) : (
+            <div className="mt-1 text-[11px] text-slate-500">
+              {gscConnection
+                ? "No refresh opportunities detected yet"
+                : "Connect GSC to detect refresh opportunities"}
+            </div>
+          )}
         </div>
       </div>
 
@@ -294,7 +471,7 @@ export default function HomeView({
       </div>
 
       {/* Bottom Split: Top Articles & Keyword Generation Sources */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">

@@ -1689,6 +1689,54 @@ pub async fn discover_local_models(
     state.controller().discover_local_models(&base_url).await
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppUpdateInfo {
+    pub available: bool,
+    pub current_version: String,
+    pub version: Option<String>,
+    pub body: Option<String>,
+    pub pub_date: Option<String>,
+}
+
+#[tauri::command]
+pub async fn check_for_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let current_version = app.package_info().version.to_string();
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await.map_err(|e| e.to_string())? {
+        Some(update) => Ok(AppUpdateInfo {
+            available: true,
+            current_version,
+            version: Some(update.version),
+            body: update.body,
+            pub_date: update.date.map(|d| d.to_string()),
+        }),
+        None => Ok(AppUpdateInfo {
+            available: false,
+            current_version,
+            version: None,
+            body: None,
+            pub_date: None,
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn install_app_update(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    if let Some(update) = updater.check().await.map_err(|e| e.to_string())? {
+        update
+            .download_and_install(|_, _| {}, || {})
+            .await
+            .map_err(|e| e.to_string())?;
+        app.restart();
+    }
+    Ok(false)
+}
+
 #[tauri::command]
 pub async fn list_competitors(
     state: State<'_, AppState>,
@@ -3411,5 +3459,19 @@ mod tests {
                 .is_err(),
             "absolute file outside <data_dir>/assets must be rejected"
         );
+    }
+
+    #[test]
+    fn app_update_info_roundtrips_serde_json() {
+        let info = AppUpdateInfo {
+            available: true,
+            current_version: "0.1.0".to_string(),
+            version: Some("0.1.1".to_string()),
+            body: Some("Bug fixes and auto-updater.".to_string()),
+            pub_date: Some("2026-12-29T18:00:00Z".to_string()),
+        };
+        let json = serde_json::to_string(&info).unwrap();
+        let decoded: AppUpdateInfo = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, info);
     }
 }

@@ -70,11 +70,13 @@ Option B (custom `signCommand`, such as Azure Trusted Signing):
 gh secret set WINDOWS_SIGN_COMMAND --repo vicky002/outwriter
 ```
 
-## Optional Tauri Updater Signing
+## Signed In-App Auto-Updates (`tauri-plugin-updater`)
 
-To sign future auto-updater bundles, add:
+OutWriter checks `https://github.com/vicky002/outwriter/releases/latest/download/latest.json` on startup and via **Integrations & Doctor -> Check for Updates**. Update archives are signed with Minisign Ed25519 (`TAURI_SIGNING_PRIVATE_KEY`) and verified against the public key in `apps/desktop/src-tauri/tauri.conf.json` before installation.
+
+To rotate or configure updater signing:
 
 ```bash
-gh secret set TAURI_SIGNING_PRIVATE_KEY --repo vicky002/outwriter
-gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo vicky002/outwriter
+pnpm tauri signer generate -w ~/.tauri/outwriter.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY --repo vicky002/outwriter < ~/.tauri/outwriter.key
 ```

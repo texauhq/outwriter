@@ -61,6 +61,14 @@ export interface MachineSettings {
   vault_mode: VaultMode;
 }
 
+export interface AppUpdateInfo {
+  available: boolean;
+  current_version: string;
+  version: string | null;
+  body: string | null;
+  pub_date: string | null;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -2472,6 +2480,26 @@ export const ipc = {
     }
     void baseUrl;
     return ["qwen2.5:32b", "llama3.3:70b", "gemma3:27b"];
+  },
+
+  async checkForAppUpdate(): Promise<AppUpdateInfo> {
+    if (isTauriRuntime()) {
+      return invoke<AppUpdateInfo>("check_for_app_update");
+    }
+    return {
+      available: false,
+      current_version: "0.1.0",
+      version: null,
+      body: null,
+      pub_date: null,
+    };
+  },
+
+  async installAppUpdate(): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke<boolean>("install_app_update");
+    }
+    return false;
   },
 
   async listCompetitors(productId: string): Promise<Competitor[]> {

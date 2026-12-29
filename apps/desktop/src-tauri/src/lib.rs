@@ -255,6 +255,7 @@ fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn run() {
     match tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let controller = tauri::async_runtime::block_on(open_desktop_controller(None))
                 .map_err(|e| std::io::Error::other(format!("OutWriter engine init failed: {e}")))?;
@@ -373,6 +374,8 @@ pub fn run() {
             commands::read_local_asset_data_url,
             commands::sync_product_design_system,
             commands::discover_local_models,
+            commands::check_for_app_update,
+            commands::install_app_update,
         ])
         .build(tauri::generate_context!())
     {

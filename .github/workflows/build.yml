@@ -177,6 +177,12 @@ jobs:
           if [[ -n "$RAW_TAURI_SIGNING_PRIVATE_KEY" ]]; then
             write_env "TAURI_SIGNING_PRIVATE_KEY" "$RAW_TAURI_SIGNING_PRIVATE_KEY"
             write_env "TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$RAW_TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+            cat > "$RUNNER_TEMP/tauri-macos-updater.json" <<'JSON'
+          {"bundle":{"createUpdaterArtifacts":true}}
+          JSON
+            echo "extra_args=--config \"$RUNNER_TEMP/tauri-macos-updater.json\"" >> "$GITHUB_OUTPUT"
+          else
+            echo "extra_args=" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Configure Windows Authenticode signing
@@ -194,17 +200,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           "extra_args=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $signConfigPath = Join-Path $env:RUNNER_TEMP "tauri-windows-sign.json"
+          $bundleCfg = @{}
 
           if (-not [string]::IsNullOrWhiteSpace($env:RAW_WINDOWS_SIGN_COMMAND)) {
-            $cfg = @{
-              bundle = @{
-                windows = @{
-                  signCommand = $env:RAW_WINDOWS_SIGN_COMMAND
-                }
-              }
-            } | ConvertTo-Json -Depth 5
-            Set-Content -Path $signConfigPath -Value $cfg -Encoding utf8
-            Set-Content -Path $env:GITHUB_OUTPUT -Value "extra_args=--config `"$signConfigPath`"" -Encoding utf8
+            $bundleCfg.windows = @{
+              signCommand = $env:RAW_WINDOWS_SIGN_COMMAND
+            }
           }
           elseif (-not [string]::IsNullOrWhiteSpace($env:RAW_WINDOWS_CERTIFICATE)) {
             $pfxPath = Join-Path $env:RUNNER_TEMP "outwriter-signing.pfx"
@@ -217,20 +218,15 @@ jobs:
               $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\CurrentUser\My"
             }
             $tsUrl = if ([string]::IsNullOrWhiteSpace($env:RAW_WINDOWS_TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:RAW_WINDOWS_TIMESTAMP_URL }
-            $cfg = @{
-              bundle = @{
-                windows = @{
-                  certificateThumbprint = $cert.Thumbprint
-                  digestAlgorithm = "sha256"
-                  timestampUrl = $tsUrl
-                }
-              }
-            } | ConvertTo-Json -Depth 5
-            Set-Content -Path $signConfigPath -Value $cfg -Encoding utf8
-            Set-Content -Path $env:GITHUB_OUTPUT -Value "extra_args=--config `"$signConfigPath`"" -Encoding utf8
+            $bundleCfg.windows = @{
+              certificateThumbprint = $cert.Thumbprint
+              digestAlgorithm = "sha256"
+              timestampUrl = $tsUrl
+            }
           }
 
           if (-not [string]::IsNullOrWhiteSpace($env:RAW_TAURI_SIGNING_PRIVATE_KEY)) {
+            $bundleCfg.createUpdaterArtifacts = $true
             @"
           TAURI_SIGNING_PRIVATE_KEY<<__OUTWRITER_EOF__
           $($env:RAW_TAURI_SIGNING_PRIVATE_KEY)
@@ -245,6 +241,12 @@ jobs:
             }
           }
 
+          if ($bundleCfg.Count -gt 0) {
+            $cfg = @{ bundle = $bundleCfg } | ConvertTo-Json -Depth 6
+            Set-Content -Path $signConfigPath -Value $cfg -Encoding utf8
+            Set-Content -Path $env:GITHUB_OUTPUT -Value "extra_args=--config `"$signConfigPath`"" -Encoding utf8
+          }
+
       - name: Build Tauri v2 Desktop Installers
         uses: tauri-apps/tauri-action@v0
         env:
@@ -252,7 +254,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/desktop
-          args: ${{ matrix.tauri_args }} ${{ steps.win_sign.outputs.extra_args }}
+          args: ${{ matrix.tauri_args }} ${{ steps.macos_sign.outputs.extra_args }} ${{ steps.win_sign.outputs.extra_args }}
 
       - name: Upload Desktop Installer Artifacts
         uses: actions/upload-artifact@v4
@@ -261,8 +263,12 @@ jobs:
           if-no-files-found: error
           path: |
             target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
+            target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz.sig
             target/${{ matrix.target }}/release/bundle/msi/*.msi
+            target/${{ matrix.target }}/release/bundle/msi/*.msi.sig
             target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            target/${{ matrix.target }}/release/bundle/nsis/*.exe.sig
 
   publish-release:
     name: Publish GitHub Release (macOS & Windows)
@@ -300,7 +306,53 @@ jobs:
           cp -v "$WIN_EXE" dist-release/OutWriter-windows-x64-setup.exe
           cp -v "$WIN_MSI" dist-release/OutWriter-windows-x64.msi
 
-          (cd dist-release && sha256sum OutWriter-* > SHA256SUMS.txt)
+          ARM_UPDATER=$(find release-artifacts/outwriter-desktop-aarch64-apple-darwin -type f -name '*.app.tar.gz' | head -n 1 || true)
+          ARM_SIG=$(find release-artifacts/outwriter-desktop-aarch64-apple-darwin -type f -name '*.app.tar.gz.sig' | head -n 1 || true)
+          X64_UPDATER=$(find release-artifacts/outwriter-desktop-x86_64-apple-darwin -type f -name '*.app.tar.gz' | head -n 1 || true)
+          X64_SIG=$(find release-artifacts/outwriter-desktop-x86_64-apple-darwin -type f -name '*.app.tar.gz.sig' | head -n 1 || true)
+          WIN_SIG=$(find release-artifacts/outwriter-desktop-x86_64-pc-windows-msvc -type f -name '*.exe.sig' | head -n 1 || true)
+
+          if [[ -n "$ARM_UPDATER" && -n "$ARM_SIG" && -n "$X64_UPDATER" && -n "$X64_SIG" && -n "$WIN_SIG" ]]; then
+            cp -v "$ARM_UPDATER" dist-release/OutWriter-macos-aarch64.app.tar.gz
+            cp -v "$X64_UPDATER" dist-release/OutWriter-macos-x64.app.tar.gz
+            export ARM_SIG X64_SIG WIN_SIG
+            python3 - <<'PY'
+          import datetime, json, os
+          from pathlib import Path
+
+          tag = os.environ.get("GITHUB_REF_NAME", "v0.1.0")
+          version = tag.lstrip("v")
+          repo = os.environ.get("GITHUB_REPOSITORY", "vicky002/outwriter")
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+
+          manifest = {
+              "version": version,
+              "notes": f"OutWriter {tag}",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {
+                  "darwin-aarch64": {
+                      "signature": Path(os.environ["ARM_SIG"]).read_text(encoding="utf-8").strip(),
+                      "url": f"{base}/OutWriter-macos-aarch64.app.tar.gz",
+                  },
+                  "darwin-x86_64": {
+                      "signature": Path(os.environ["X64_SIG"]).read_text(encoding="utf-8").strip(),
+                      "url": f"{base}/OutWriter-macos-x64.app.tar.gz",
+                  },
+                  "windows-x86_64": {
+                      "signature": Path(os.environ["WIN_SIG"]).read_text(encoding="utf-8").strip(),
+                      "url": f"{base}/OutWriter-windows-x64-setup.exe",
+                  },
+              },
+          }
+          Path("dist-release/latest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+          fi
+
+          if [[ -f dist-release/latest.json ]]; then
+            (cd dist-release && sha256sum OutWriter-* latest.json > SHA256SUMS.txt)
+          else
+            (cd dist-release && sha256sum OutWriter-* > SHA256SUMS.txt)
+          fi
           cat dist-release/SHA256SUMS.txt
 
       - name: Attest Build Provenance (Sigstore / SLSA)

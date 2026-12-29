@@ -21,6 +21,8 @@ import {
   markdownToHtml,
   normalizeCoverStyleId,
 } from "../views/ArticleEditorView";
+import { normalizeWebsiteUrl } from "../lib/url";
+import { formatProviderDetail } from "../views/OnboardingWizard";
 
 describe("OutWriter Desktop UI", () => {
   beforeEach(() => {
@@ -1044,5 +1046,293 @@ describe("OutWriter Desktop UI", () => {
     expect(parsed.preferred_provider).toBe("local_model");
     expect(parsed.local_model.enabled).toBe(true);
     expect(parsed.local_model.model).toBe("qwen2.5:32b");
+  });
+
+  it("normalizes website URLs safely and guides fresh-install users through 4-step onboarding, pre-workspace Doctor, and Home setup checklist", async () => {
+    expect(normalizeWebsiteUrl("acme.example")).toEqual({
+      ok: true,
+      url: "https://acme.example",
+    });
+    expect(normalizeWebsiteUrl("https://https://acme.example/")).toEqual({
+      ok: true,
+      url: "https://acme.example",
+    });
+    expect(normalizeWebsiteUrl("javascript:alert(1)").ok).toBe(false);
+    expect(normalizeWebsiteUrl("file:///etc/passwd").ok).toBe(false);
+
+    expect(
+      formatProviderDetail({
+        provider: "gemini",
+        available: false,
+        ready: false,
+        binary_path: null,
+        version: null,
+        error: "not found in PATH",
+      })
+    ).toBe("Not found in PATH");
+
+    const user = userEvent.setup();
+    vi.spyOn(ipc, "listProducts").mockResolvedValue([]);
+    vi.spyOn(ipc, "getProviderHealth").mockResolvedValue([
+      {
+        provider: "claude",
+        available: true,
+        ready: true,
+        binary_path: "/opt/homebrew/bin/claude",
+        version: "2.1.0",
+        error: null,
+      },
+      {
+        provider: "codex",
+        available: false,
+        ready: false,
+        binary_path: null,
+        version: null,
+        error: "not found in PATH",
+      },
+      {
+        provider: "gemini",
+        available: false,
+        ready: false,
+        binary_path: null,
+        version: null,
+        error: "not found in PATH",
+      },
+    ]);
+    const upsertSpy = vi.spyOn(ipc, "upsertProduct").mockResolvedValue({
+      id: "prod-new",
+      name: "FreshSite",
+      website_url: "https://freshsite.example",
+      blog_path_prefixes_json: '["/blog/"]',
+      language: "en",
+      country: "US",
+      description_md: "",
+      brand_color: "#4a3fd6",
+      design_md: "",
+      design_tokens_json: "{}",
+      tone_and_style: "Informative",
+      style_sample_articles_json: "[]",
+      global_article_instructions: "",
+      global_keyword_instructions: "",
+      auto_keywords_enabled: false,
+      auto_publish_enabled: false,
+      publish_days_json: '["Tue","Fri"]',
+      publish_hour_utc: 7,
+      internal_links_count: 3,
+      only_prioritized_links: false,
+      image_provider: "deterministic_svg",
+      image_style: "sketch",
+      featured_image_style: "signature",
+      custom_image_preset_id: null,
+      custom_featured_preset_id: null,
+      toc_enabled: true,
+      video_enabled: false,
+      youtube_channel_url: null,
+      cta_enabled: true,
+      infographics_enabled: true,
+      emojis_enabled: false,
+      mention_similar_products: false,
+      first_person_enabled: false,
+      asset_store_config_json: "{}",
+      created_at: "2026-12-29T00:00:00Z",
+      updated_at: "2026-12-29T00:00:00Z",
+    });
+    const rereadSpy = vi.spyOn(ipc, "rereadWebsite").mockResolvedValue({
+      pages_discovered: 5,
+      pages_ingested: 5,
+      pages_skipped_unchanged: 0,
+      facts_added: 12,
+      facts_superseded: 0,
+    });
+    const syncDesignSpy = vi
+      .spyOn(ipc, "syncProductDesignSystem")
+      .mockResolvedValue({
+        product: {
+          id: "prod-new",
+          name: "FreshSite",
+          website_url: "https://freshsite.example",
+          blog_path_prefixes_json: '["/blog/"]',
+          language: "en",
+          country: "US",
+          description_md: "",
+          brand_color: "#4a3fd6",
+          design_md: "# FreshSite DESIGN.md",
+          design_tokens_json: "{}",
+          tone_and_style: "Informative",
+          style_sample_articles_json: "[]",
+          global_article_instructions: "",
+          global_keyword_instructions: "",
+          auto_keywords_enabled: false,
+          auto_publish_enabled: false,
+          publish_days_json: '["Tue","Fri"]',
+          publish_hour_utc: 7,
+          internal_links_count: 3,
+          only_prioritized_links: false,
+          image_provider: "deterministic_svg",
+          image_style: "sketch",
+          featured_image_style: "signature",
+          custom_image_preset_id: null,
+          custom_featured_preset_id: null,
+          toc_enabled: true,
+          video_enabled: false,
+          youtube_channel_url: null,
+          cta_enabled: true,
+          infographics_enabled: true,
+          emojis_enabled: false,
+          mention_similar_products: false,
+          first_person_enabled: false,
+          asset_store_config_json: "{}",
+          created_at: "2026-12-29T00:00:00Z",
+          updated_at: "2026-12-29T00:00:00Z",
+        },
+        tokens: {
+          theme_mode: "light",
+          canvas_bg: "#ffffff",
+          surface_bg: "#ffffff",
+          surface_alt_bg: "#f8fafc",
+          border_color: "#cbd5e1",
+          grid_pattern: "dots",
+          grid_color: "#cbd5e1",
+          primary_accent: "#4a3fd6",
+          secondary_accent: "#818cf8",
+          verified_accent: "#10b981",
+          text_primary: "#0f172a",
+          text_secondary: "#475569",
+          heading_font: "Inter",
+          body_font: "Inter",
+          mono_font: "JetBrains Mono",
+          badge_label: "// GUIDE",
+          illustration_rules: "Clean cards.",
+        },
+        design_md: "# FreshSite DESIGN.md",
+        saved_file_path: null,
+      });
+    vi.spyOn(ipc, "listFacts").mockResolvedValue([]);
+    vi.spyOn(ipc, "listKnowledgeSources").mockResolvedValue([]);
+    vi.spyOn(ipc, "listIntegrations").mockResolvedValue([]);
+    vi.spyOn(ipc, "getGscConnection").mockResolvedValue(null);
+    vi.spyOn(ipc, "listGscMetrics").mockResolvedValue([]);
+    vi.spyOn(ipc, "listArticles").mockResolvedValue([]);
+    vi.spyOn(ipc, "listCalendar").mockResolvedValue([]);
+    vi.spyOn(ipc, "listStoredKeywords").mockResolvedValue([]);
+    vi.spyOn(ipc, "listImprovements").mockResolvedValue([]);
+    vi.spyOn(ipc, "listCitations").mockResolvedValue({
+      product_id: "prod-new",
+      total_questions: 0,
+      rows: [],
+      per_engine: [],
+      cited_listicles: [],
+    });
+
+    render(<App />);
+
+    // Step 1 of Onboarding renders on 0 products
+    expect(await screen.findByText("Set Up OutWriter")).toBeInTheDocument();
+    expect(
+      screen.getByText(/1\. Verify Your Local AI Engine/i)
+    ).toBeInTheDocument();
+
+    // Product-only nav items are disabled until a product exists, while Integrations & Doctor is reachable
+    expect(
+      screen.getByRole("button", { name: /Business Knowledge/i })
+    ).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: /Integrations & Doctor/i })
+    );
+    expect(
+      await screen.findByText(/Create a product workspace first/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Not found in PATH · not found in PATH/i)
+    ).not.toBeInTheDocument();
+
+    // Return to Setup Wizard (Home) -> Continue to Step 2
+    await user.click(screen.getByRole("button", { name: /^Home$/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /Continue to Website Setup/i })
+    );
+
+    await user.type(screen.getByLabelText(/Product Name/i), "FreshSite");
+    await user.type(screen.getByLabelText(/Website URL/i), "freshsite.example");
+    await user.click(
+      screen.getByRole("button", { name: /Create & Crawl Workspace/i })
+    );
+
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(rereadSpy).toHaveBeenCalledWith("prod-new", false));
+    await waitFor(() =>
+      expect(syncDesignSpy).toHaveBeenCalledWith("prod-new", false)
+    );
+
+    // Step 3 -> Skip -> Step 4 -> Skip & Open Dashboard
+    await user.click(
+      await screen.findByRole("button", { name: /Skip for now/i })
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Skip & Open Dashboard/i })
+    );
+
+    // HomeView shows Setup Checklist + Connect GSC CTA instead of Sync GSC 28d
+    expect(
+      await screen.findByText(/Workspace Setup Checklist/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", { name: /Connect GSC/i }).length
+    ).toBeGreaterThanOrEqual(1);
+
+    // KnowledgeView empty state shows Crawl Website and zero FTS5 jargon
+    await user.click(
+      screen.getByRole("button", { name: /Business Knowledge/i })
+    );
+    expect(
+      await screen.findByRole("button", { name: /^Crawl Website$/i })
+    ).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/FTS5/i)).not.toBeInTheDocument();
+  });
+
+  it("shows in-app update banner on startup when update is available and checks updates manually in Integrations & Doctor", async () => {
+    const user = userEvent.setup();
+    const checkSpy = vi
+      .spyOn(ipc, "checkForAppUpdate")
+      .mockResolvedValueOnce({
+        available: true,
+        current_version: "0.1.0",
+        version: "0.1.1",
+        body: "Signed auto-updater release",
+        pub_date: "2026-12-29T18:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        available: false,
+        current_version: "0.1.0",
+        version: null,
+        body: null,
+        pub_date: null,
+      });
+    const installSpy = vi
+      .spyOn(ipc, "installAppUpdate")
+      .mockResolvedValue(true);
+
+    render(<App />);
+
+    expect(
+      await screen.findByText(/OutWriter v0\.1\.1 is available \(current v0\.1\.0\)\./i)
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Install & Restart/i })
+    );
+    await waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));
+
+    await user.click(
+      screen.getByRole("button", { name: /Integrations & Doctor/i })
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Check for Updates/i })
+    );
+
+    expect(
+      await screen.findByText(/You are on the latest version \(v0\.1\.0\)\./i)
+    ).toBeInTheDocument();
+    expect(checkSpy).toHaveBeenCalledTimes(2);
   });
 });

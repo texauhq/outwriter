@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Component, useCallback, useEffect, useState } from "react";
 import {
   Activity,
   BookOpen,
   Calendar,
+  Download,
   FileText,
   Home,
   Layers,
@@ -11,8 +12,10 @@ import {
   Settings,
   Sparkles,
   Wrench,
+  X,
 } from "lucide-react";
 import {
+  AppUpdateInfo,
   Article,
   MachineSettings,
   Product,
@@ -22,6 +25,7 @@ import {
   parseMachineModelConfig,
   subscribeDesktopEvent,
 } from "./lib/ipc";
+import { normalizeWebsiteUrl } from "./lib/url";
 import ArticleEditorView from "./views/ArticleEditorView";
 import ArticlesView from "./views/ArticlesView";
 import CitationsView from "./views/CitationsView";
@@ -29,8 +33,9 @@ import HomeView from "./views/HomeView";
 import ImprovementsView from "./views/ImprovementsView";
 import IntegrationsDoctorView from "./views/IntegrationsDoctorView";
 import KnowledgeView from "./views/KnowledgeView";
+import OnboardingWizard from "./views/OnboardingWizard";
 import PlannerView from "./views/PlannerView";
-import SettingsView from "./views/SettingsView";
+import SettingsView, { SettingsTab } from "./views/SettingsView";
 
 export type NavView =
   | "home"
@@ -85,20 +90,78 @@ function makeBlankProduct(name: string, websiteUrl: string): Product {
   };
 }
 
+interface ViewErrorBoundaryProps {
+  resetKey: string;
+  children: React.ReactNode;
+}
+
+interface ViewErrorBoundaryState {
+  error: Error | null;
+}
+
+class ViewErrorBoundary extends Component<
+  ViewErrorBoundaryProps,
+  ViewErrorBoundaryState
+> {
+  state: ViewErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): ViewErrorBoundaryState {
+    return { error };
+  }
+
+  componentDidUpdate(prevProps: ViewErrorBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="mx-auto mt-16 max-w-lg rounded-2xl border border-rose-200 bg-white p-6 shadow-xs">
+          <h2 className="text-base font-semibold text-rose-900">
+            Something went wrong rendering this view
+          </h2>
+          <p className="mt-1.5 font-mono text-xs text-rose-700">
+            {this.state.error.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="ow-btn-primary mt-4"
+          >
+            Reload View
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App(): React.ReactElement {
   const [products, setProducts] = useState<Product[]>([]);
   const [activeProductId, setActiveProductId] = useState<string>("");
   const [activeView, setActiveView] = useState<NavView>("home");
+  const [settingsInitialTab, setSettingsInitialTab] =
+    useState<SettingsTab>("business");
   const [editingArticleId, setEditingArticleId] = useState<string | null>(null);
   const [machineSettings, setMachineSettings] =
     useState<MachineSettings | null>(null);
   const [providers, setProviders] = useState<ProviderHealth[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [inOnboarding, setInOnboarding] = useState<boolean>(false);
   const [shellError, setShellError] = useState<string | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(
+    null
+  );
+  const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
+  const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
 
   const [showAddProduct, setShowAddProduct] = useState<boolean>(false);
   const [newProdName, setNewProdName] = useState<string>("");
-  const [newProdUrl, setNewProdUrl] = useState<string>("https://");
+  const [newProdUrl, setNewProdUrl] = useState<string>("");
+  const [modalError, setModalError] = useState<string | null>(null);
   const [creatingProd, setCreatingProd] = useState<boolean>(false);
 
   const loadWorkspaceShell = useCallback(async () => {
@@ -113,6 +176,9 @@ export default function App(): React.ReactElement {
       setProducts(prods);
       setMachineSettings(settings);
       setProviders(health);
+      if (prods.length === 0) {
+        setInOnboarding(true);
+      }
       setActiveProductId((prev) => {
         if (prev && prods.some((p) => p.id === prev)) return prev;
         return prods[0]?.id ?? "";
@@ -127,6 +193,35 @@ export default function App(): React.ReactElement {
   useEffect(() => {
     void loadWorkspaceShell();
   }, [loadWorkspaceShell]);
+
+  useEffect(() => {
+    let active = true;
+    void ipc
+      .checkForAppUpdate()
+      .then((info) => {
+        if (active && info.available) {
+          setAvailableUpdate(info);
+        }
+      })
+      .catch(() => {
+        // Ignore silent startup update-check failures when offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showAddProduct) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowAddProduct(false);
+        setModalError(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showAddProduct]);
 
   useEffect(() => {
     let cleanupSettings: (() => void) | undefined;
@@ -170,21 +265,38 @@ export default function App(): React.ReactElement {
     setActiveProductId(saved.id);
   };
 
+  const handleNavigate = (view: NavView, settingsTab?: SettingsTab) => {
+    if (settingsTab) {
+      setSettingsInitialTab(settingsTab);
+    }
+    setActiveView(view);
+  };
+
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newProdName.trim() || !newProdUrl.trim()) return;
+    if (!newProdName.trim()) {
+      setModalError("Enter a product name.");
+      return;
+    }
+    const normalized = normalizeWebsiteUrl(newProdUrl);
+    if (!normalized.ok) {
+      setModalError(normalized.error);
+      return;
+    }
+    setModalError(null);
     setShellError(null);
     setCreatingProd(true);
     try {
       const created = await ipc.upsertProduct(
-        makeBlankProduct(newProdName, newProdUrl)
+        makeBlankProduct(newProdName, normalized.url)
       );
       handleProductUpdated(created);
+      setInOnboarding(false);
       setNewProdName("");
-      setNewProdUrl("https://");
+      setNewProdUrl("");
       setShowAddProduct(false);
     } catch (err) {
-      setShellError(formatError(err));
+      setModalError(formatError(err));
     } finally {
       setCreatingProd(false);
     }
@@ -264,20 +376,24 @@ export default function App(): React.ReactElement {
 
         {/* Multi-Product Switcher */}
         <div className="border-b border-slate-100 p-3">
-          <div className="mb-1.5 flex items-center justify-between">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
             <label
               htmlFor="product-workspace-switcher"
-              className="text-[11px] font-medium uppercase tracking-wider text-slate-400"
+              className="whitespace-nowrap text-[11px] font-medium uppercase tracking-wider text-slate-400"
             >
-              Active Product Workspace
+              Workspace
             </label>
             <button
               type="button"
-              onClick={() => setShowAddProduct(true)}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#4a3fd6] hover:bg-[#4a3fd6]/10"
+              aria-label="Add Product"
+              onClick={() => {
+                setModalError(null);
+                setShowAddProduct(true);
+              }}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium text-[#4a3fd6] hover:bg-[#4a3fd6]/10"
             >
               <Plus className="h-3 w-3" />
-              Add Product
+              Add
             </button>
           </div>
           {products.length > 0 ? (
@@ -310,6 +426,9 @@ export default function App(): React.ReactElement {
         {/* Navigation Links */}
         <nav className="flex-1 space-y-0.5 overflow-y-auto p-2.5">
           {navItems.map((item) => {
+            const requiresProduct =
+              item.id !== "home" && item.id !== "integrations";
+            const isDisabled = !activeProduct && requiresProduct;
             const isSelected =
               activeView === item.id ||
               (item.id === "articles" && activeView === "editor");
@@ -317,11 +436,17 @@ export default function App(): React.ReactElement {
               <button
                 key={item.id}
                 type="button"
+                disabled={isDisabled}
+                title={
+                  isDisabled ? "Create a product workspace first" : undefined
+                }
                 onClick={() => setActiveView(item.id)}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
                   isSelected
                     ? "bg-[#4a3fd6]/10 text-[#4a3fd6]"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    : isDisabled
+                      ? "text-slate-400 opacity-55"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
                 <span
@@ -382,6 +507,44 @@ export default function App(): React.ReactElement {
 
       {/* Main Content Area */}
       <main className="flex-1 overflow-y-auto">
+        {availableUpdate?.available && !updateDismissed && (
+          <div className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-950">
+            <div className="flex items-center gap-2 font-medium">
+              <Download className="h-3.5 w-3.5 text-[#4a3fd6]" />
+              <span>
+                OutWriter v{availableUpdate.version} is available (current v
+                {availableUpdate.current_version}).
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={installingUpdate}
+                onClick={async () => {
+                  setShellError(null);
+                  setInstallingUpdate(true);
+                  try {
+                    await ipc.installAppUpdate();
+                  } catch (err) {
+                    setShellError(formatError(err));
+                    setInstallingUpdate(false);
+                  }
+                }}
+                className="ow-btn-primary"
+              >
+                {installingUpdate ? "Installing..." : "Install & Restart"}
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss update banner"
+                onClick={() => setUpdateDismissed(true)}
+                className="ow-btn-icon text-indigo-700 hover:bg-indigo-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         {shellError && (
           <div
             role="alert"
@@ -394,71 +557,11 @@ export default function App(): React.ReactElement {
           <div className="flex h-full items-center justify-center text-sm text-slate-500">
             Loading OutWriter workspace...
           </div>
-        ) : !activeProduct ? (
-          <div className="mx-auto mt-24 max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-            <h1 className="text-lg font-semibold text-slate-900">
-              Create Your First Product Workspace
-            </h1>
-            <p className="mt-2 text-sm text-slate-600">
-              OutWriter crawls your website into a Business Knowledge base and{" "}
-              <code className="font-mono">DESIGN.md</code> visual system, then
-              writes and publishes fact-verified articles locally using your
-              signed-in Claude, Codex, and Gemini CLIs.
-            </p>
-            <div className="mt-6 flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShowAddProduct(true)}
-                className="ow-btn-primary px-4"
-              >
-                + Add Product Workspace
-              </button>
-            </div>
-          </div>
         ) : (
-          <>
-            {activeView === "home" && (
-              <HomeView
-                product={activeProduct}
-                onNavigate={setActiveView}
-                onOpenArticle={handleOpenArticle}
-              />
-            )}
-            {activeView === "knowledge" && (
-              <KnowledgeView product={activeProduct} />
-            )}
-            {activeView === "planner" && (
-              <PlannerView
-                product={activeProduct}
-                onOpenArticle={handleOpenArticle}
-              />
-            )}
-            {activeView === "improvements" && (
-              <ImprovementsView product={activeProduct} />
-            )}
-            {activeView === "articles" && (
-              <ArticlesView
-                product={activeProduct}
-                onOpenArticle={handleOpenArticle}
-              />
-            )}
-            {activeView === "editor" && editingArticleId && (
-              <ArticleEditorView
-                product={activeProduct}
-                articleId={editingArticleId}
-                onBack={() => setActiveView("articles")}
-              />
-            )}
-            {activeView === "citations" && (
-              <CitationsView product={activeProduct} />
-            )}
-            {activeView === "settings" && (
-              <SettingsView
-                product={activeProduct}
-                onProductSaved={handleProductUpdated}
-              />
-            )}
-            {activeView === "integrations" && (
+          <ViewErrorBoundary
+            resetKey={`${activeView}:${activeProduct?.id ?? "none"}:${inOnboarding}`}
+          >
+            {activeView === "integrations" ? (
               <IntegrationsDoctorView
                 product={activeProduct}
                 machineSettings={machineSettings}
@@ -466,8 +569,68 @@ export default function App(): React.ReactElement {
                 onMachineSettingsChanged={setMachineSettings}
                 onProvidersRefreshed={setProviders}
               />
+            ) : !activeProduct || inOnboarding ? (
+              <OnboardingWizard
+                providers={providers}
+                machineSettings={machineSettings}
+                onProvidersRefreshed={setProviders}
+                onMachineSettingsChanged={setMachineSettings}
+                onProductCreated={handleProductUpdated}
+                onComplete={(nav) => {
+                  setInOnboarding(false);
+                  if (nav) setActiveView(nav);
+                }}
+                onOpenDoctor={() => setActiveView("integrations")}
+              />
+            ) : (
+              <>
+                {activeView === "home" && (
+                  <HomeView
+                    product={activeProduct}
+                    providers={providers}
+                    hasLocalModel={Boolean(activeLocalModelLabel)}
+                    onNavigate={handleNavigate}
+                    onOpenArticle={handleOpenArticle}
+                  />
+                )}
+                {activeView === "knowledge" && (
+                  <KnowledgeView product={activeProduct} />
+                )}
+                {activeView === "planner" && (
+                  <PlannerView
+                    product={activeProduct}
+                    onOpenArticle={handleOpenArticle}
+                  />
+                )}
+                {activeView === "improvements" && (
+                  <ImprovementsView product={activeProduct} />
+                )}
+                {activeView === "articles" && (
+                  <ArticlesView
+                    product={activeProduct}
+                    onOpenArticle={handleOpenArticle}
+                  />
+                )}
+                {activeView === "editor" && editingArticleId && (
+                  <ArticleEditorView
+                    product={activeProduct}
+                    articleId={editingArticleId}
+                    onBack={() => setActiveView("articles")}
+                  />
+                )}
+                {activeView === "citations" && (
+                  <CitationsView product={activeProduct} />
+                )}
+                {activeView === "settings" && (
+                  <SettingsView
+                    product={activeProduct}
+                    initialTab={settingsInitialTab}
+                    onProductSaved={handleProductUpdated}
+                  />
+                )}
+              </>
             )}
-          </>
+          </ViewErrorBoundary>
         )}
       </main>
 
@@ -483,12 +646,37 @@ export default function App(): React.ReactElement {
             onSubmit={handleCreateProduct}
             className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
           >
-            <h2 className="text-base font-semibold text-slate-900">
-              Add Product Workspace
-            </h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Configure another company site in this local SQLite workspace.
-            </p>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Add Product Workspace
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  {products.length === 0
+                    ? "Set up your first company website in this local SQLite workspace."
+                    : "Add another company website to this local SQLite workspace."}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => {
+                  setShowAddProduct(false);
+                  setModalError(null);
+                }}
+                className="ow-btn-icon -mt-1 -mr-1"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {modalError && (
+              <div
+                role="alert"
+                className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-900"
+              >
+                {modalError}
+              </div>
+            )}
             <div className="mt-4 space-y-3">
               <div>
                 <label
@@ -500,6 +688,7 @@ export default function App(): React.ReactElement {
                 <input
                   id="new-prod-name"
                   type="text"
+                  autoFocus
                   required
                   value={newProdName}
                   onChange={(e) => setNewProdName(e.target.value)}
@@ -516,7 +705,8 @@ export default function App(): React.ReactElement {
                 </label>
                 <input
                   id="new-prod-url"
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   required
                   value={newProdUrl}
                   onChange={(e) => setNewProdUrl(e.target.value)}
@@ -528,7 +718,10 @@ export default function App(): React.ReactElement {
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowAddProduct(false)}
+                onClick={() => {
+                  setShowAddProduct(false);
+                  setModalError(null);
+                }}
                 className="ow-btn-secondary"
               >
                 Cancel
