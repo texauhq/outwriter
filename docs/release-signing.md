@@ -15,7 +15,7 @@ Every release automatically includes:
 Verify build provenance with the GitHub CLI:
 
 ```bash
-gh attestation verify OutWriter_0.1.0_aarch64.dmg -R texauhq/outwriter
+gh attestation verify OutWriter_0.1.0_aarch64.dmg -R vicky002/outwriter
 ```
 
 Verify file integrity against `SHA256SUMS.txt`:
@@ -32,20 +32,20 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 Without Apple Developer ID secrets, macOS builds use ad-hoc signing, so first-time users must right-click `OutWriter.app` and select **Open** (or run `xattr -cr /Applications/OutWriter.app`).
 
-To enable full Developer ID signing and Apple notarization in CI, add these repository secrets on `texauhq/outwriter`:
+To enable full Developer ID signing and Apple notarization in CI, add these repository secrets on `vicky002/outwriter`:
 
 ```bash
 # Base64-encoded Developer ID Application .p12 certificate
 base64 -i DeveloperIDApplication.p12 | pbcopy
-gh secret set APPLE_CERTIFICATE --repo texauhq/outwriter
+gh secret set APPLE_CERTIFICATE --repo vicky002/outwriter
 
-gh secret set APPLE_CERTIFICATE_PASSWORD --repo texauhq/outwriter
-gh secret set APPLE_SIGNING_IDENTITY --repo texauhq/outwriter --body "Developer ID Application: Your Name (TEAMID)"
+gh secret set APPLE_CERTIFICATE_PASSWORD --repo vicky002/outwriter
+gh secret set APPLE_SIGNING_IDENTITY --repo vicky002/outwriter --body "Developer ID Application: Your Name (TEAMID)"
 
 # Apple ID notarization credentials (use an App-Specific Password from appleid.apple.com)
-gh secret set APPLE_ID --repo texauhq/outwriter --body "you@example.com"
-gh secret set APPLE_PASSWORD --repo texauhq/outwriter
-gh secret set APPLE_TEAM_ID --repo texauhq/outwriter --body "TEAMID"
+gh secret set APPLE_ID --repo vicky002/outwriter --body "you@example.com"
+gh secret set APPLE_PASSWORD --repo vicky002/outwriter
+gh secret set APPLE_TEAM_ID --repo vicky002/outwriter --body "TEAMID"
 ```
 
 Alternatively, instead of `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`, you can configure App Store Connect API keys via `APPLE_API_KEY`, `APPLE_API_ISSUER`, and `APPLE_API_KEY_PATH`.
@@ -58,16 +58,16 @@ Option A (PFX certificate):
 
 ```bash
 base64 -i codesign.pfx | pbcopy
-gh secret set WINDOWS_CERTIFICATE --repo texauhq/outwriter
-gh secret set WINDOWS_CERTIFICATE_PASSWORD --repo texauhq/outwriter
+gh secret set WINDOWS_CERTIFICATE --repo vicky002/outwriter
+gh secret set WINDOWS_CERTIFICATE_PASSWORD --repo vicky002/outwriter
 # Optional custom timestamp server (defaults to http://timestamp.digicert.com)
-gh secret set WINDOWS_TIMESTAMP_URL --repo texauhq/outwriter --body "http://timestamp.digicert.com"
+gh secret set WINDOWS_TIMESTAMP_URL --repo vicky002/outwriter --body "http://timestamp.digicert.com"
 ```
 
 Option B (custom `signCommand`, such as Azure Trusted Signing):
 
 ```bash
-gh secret set WINDOWS_SIGN_COMMAND --repo texauhq/outwriter
+gh secret set WINDOWS_SIGN_COMMAND --repo vicky002/outwriter
 ```
 
 ## Optional Tauri Updater Signing
@@ -75,6 +75,6 @@ gh secret set WINDOWS_SIGN_COMMAND --repo texauhq/outwriter
 To sign future auto-updater bundles, add:
 
 ```bash
-gh secret set TAURI_SIGNING_PRIVATE_KEY --repo texauhq/outwriter
-gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo texauhq/outwriter
+gh secret set TAURI_SIGNING_PRIVATE_KEY --repo vicky002/outwriter
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo vicky002/outwriter
 ```

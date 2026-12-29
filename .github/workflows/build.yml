@@ -334,7 +334,7 @@ jobs:
           Verify an installer before running it:
 
           ```bash
-          gh attestation verify <installer-file> -R texauhq/outwriter
+          gh attestation verify <installer-file> -R ${GITHUB_REPOSITORY}
           sha256sum -c SHA256SUMS.txt --ignore-missing
           ```
 
