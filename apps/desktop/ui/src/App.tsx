@@ -1,0 +1,549 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Activity,
+  BookOpen,
+  Calendar,
+  FileText,
+  Home,
+  Layers,
+  MessageSquareQuote,
+  Plus,
+  Settings,
+  Sparkles,
+  Wrench,
+} from "lucide-react";
+import {
+  Article,
+  MachineSettings,
+  Product,
+  ProviderHealth,
+  formatError,
+  ipc,
+  parseMachineModelConfig,
+  subscribeDesktopEvent,
+} from "./lib/ipc";
+import ArticleEditorView from "./views/ArticleEditorView";
+import ArticlesView from "./views/ArticlesView";
+import CitationsView from "./views/CitationsView";
+import HomeView from "./views/HomeView";
+import ImprovementsView from "./views/ImprovementsView";
+import IntegrationsDoctorView from "./views/IntegrationsDoctorView";
+import KnowledgeView from "./views/KnowledgeView";
+import PlannerView from "./views/PlannerView";
+import SettingsView from "./views/SettingsView";
+
+export type NavView =
+  | "home"
+  | "knowledge"
+  | "planner"
+  | "improvements"
+  | "articles"
+  | "editor"
+  | "citations"
+  | "settings"
+  | "integrations";
+
+function makeBlankProduct(name: string, websiteUrl: string): Product {
+  const now = new Date().toISOString();
+  return {
+    id: "",
+    name: name.trim(),
+    website_url: websiteUrl.trim(),
+    blog_path_prefixes_json: '["/blog/"]',
+    language: "en",
+    country: "US",
+    description_md: "",
+    brand_color: "#4a3fd6",
+    design_md: "",
+    design_tokens_json: "{}",
+    tone_and_style: "Informative",
+    style_sample_articles_json: "[]",
+    global_article_instructions: "",
+    global_keyword_instructions: "",
+    auto_keywords_enabled: false,
+    auto_publish_enabled: false,
+    publish_days_json: '["Tue","Fri"]',
+    publish_hour_utc: 7,
+    internal_links_count: 3,
+    only_prioritized_links: false,
+    image_provider: "deterministic_svg",
+    image_style: "sketch",
+    featured_image_style: "signature",
+    custom_image_preset_id: null,
+    custom_featured_preset_id: null,
+    toc_enabled: true,
+    video_enabled: false,
+    youtube_channel_url: null,
+    cta_enabled: true,
+    infographics_enabled: true,
+    emojis_enabled: false,
+    mention_similar_products: false,
+    first_person_enabled: false,
+    asset_store_config_json: "{}",
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+export default function App(): React.ReactElement {
+  const [products, setProducts] = useState<Product[]>([]);
+  const [activeProductId, setActiveProductId] = useState<string>("");
+  const [activeView, setActiveView] = useState<NavView>("home");
+  const [editingArticleId, setEditingArticleId] = useState<string | null>(null);
+  const [machineSettings, setMachineSettings] =
+    useState<MachineSettings | null>(null);
+  const [providers, setProviders] = useState<ProviderHealth[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [shellError, setShellError] = useState<string | null>(null);
+
+  const [showAddProduct, setShowAddProduct] = useState<boolean>(false);
+  const [newProdName, setNewProdName] = useState<string>("");
+  const [newProdUrl, setNewProdUrl] = useState<string>("https://");
+  const [creatingProd, setCreatingProd] = useState<boolean>(false);
+
+  const loadWorkspaceShell = useCallback(async () => {
+    setLoading(true);
+    setShellError(null);
+    try {
+      const [prods, settings, health] = await Promise.all([
+        ipc.listProducts(),
+        ipc.getMachineSettings(),
+        ipc.getProviderHealth(false),
+      ]);
+      setProducts(prods);
+      setMachineSettings(settings);
+      setProviders(health);
+      setActiveProductId((prev) => {
+        if (prev && prods.some((p) => p.id === prev)) return prev;
+        return prods[0]?.id ?? "";
+      });
+    } catch (err) {
+      setShellError(formatError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWorkspaceShell();
+  }, [loadWorkspaceShell]);
+
+  useEffect(() => {
+    let cleanupSettings: (() => void) | undefined;
+    let cleanupTick: (() => void) | undefined;
+
+    void subscribeDesktopEvent("machine-settings:updated", (updated) => {
+      setMachineSettings(updated);
+    }).then((fn) => {
+      cleanupSettings = fn;
+    });
+
+    void subscribeDesktopEvent("scheduler:tick", (summary) => {
+      setMachineSettings((prev) =>
+        prev ? { ...prev, scheduler_enabled: summary.scheduler_enabled } : prev
+      );
+    }).then((fn) => {
+      cleanupTick = fn;
+    });
+
+    return () => {
+      cleanupSettings?.();
+      cleanupTick?.();
+    };
+  }, []);
+
+  const activeProduct =
+    products.find((p) => p.id === activeProductId) ?? products[0] ?? null;
+
+  const handleOpenArticle = (article: Article | string) => {
+    const id = typeof article === "string" ? article : article.id;
+    setEditingArticleId(id);
+    setActiveView("editor");
+  };
+
+  const handleProductUpdated = (saved: Product) => {
+    setProducts((prev) =>
+      prev.some((p) => p.id === saved.id)
+        ? prev.map((p) => (p.id === saved.id ? saved : p))
+        : [...prev, saved]
+    );
+    setActiveProductId(saved.id);
+  };
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProdName.trim() || !newProdUrl.trim()) return;
+    setShellError(null);
+    setCreatingProd(true);
+    try {
+      const created = await ipc.upsertProduct(
+        makeBlankProduct(newProdName, newProdUrl)
+      );
+      handleProductUpdated(created);
+      setNewProdName("");
+      setNewProdUrl("https://");
+      setShowAddProduct(false);
+    } catch (err) {
+      setShellError(formatError(err));
+    } finally {
+      setCreatingProd(false);
+    }
+  };
+
+  const hasProbedReadiness = providers.some(
+    (p) => p.ready || (p.available && p.error !== null)
+  );
+  const cliStatusSummary = hasProbedReadiness
+    ? `${providers.filter((p) => p.ready).length}/3 ready`
+    : `${providers.filter((p) => p.available).length}/3 installed`;
+  const parsedModelConfig = parseMachineModelConfig(
+    machineSettings?.model_config_json
+  );
+  const activeLocalModelLabel =
+    parsedModelConfig.local_model.enabled &&
+    parsedModelConfig.local_model.model.trim()
+      ? parsedModelConfig.local_model.model.trim()
+      : null;
+
+  const navItems: { id: NavView; label: string; icon: React.ReactNode }[] = [
+    { id: "home", label: "Home", icon: <Home className="h-4 w-4" /> },
+    {
+      id: "knowledge",
+      label: "Business Knowledge",
+      icon: <BookOpen className="h-4 w-4" />,
+    },
+    {
+      id: "planner",
+      label: "Content Planner",
+      icon: <Calendar className="h-4 w-4" />,
+    },
+    {
+      id: "improvements",
+      label: "Improvements",
+      icon: <Sparkles className="h-4 w-4" />,
+    },
+    {
+      id: "articles",
+      label: "Content History",
+      icon: <FileText className="h-4 w-4" />,
+    },
+    {
+      id: "citations",
+      label: "AI Citations",
+      icon: <MessageSquareQuote className="h-4 w-4" />,
+    },
+    {
+      id: "settings",
+      label: "Articles & Settings",
+      icon: <Settings className="h-4 w-4" />,
+    },
+    {
+      id: "integrations",
+      label: "Integrations & Doctor",
+      icon: <Wrench className="h-4 w-4" />,
+    },
+  ];
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
+      {/* Native Desktop Sidebar */}
+      <aside className="flex w-[272px] shrink-0 flex-col border-r border-slate-200 bg-white">
+        <div className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-3.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#4a3fd6] text-white shadow-xs">
+            <Layers className="h-4 w-4" />
+          </div>
+          <div>
+            <div className="text-sm font-semibold tracking-tight text-slate-900">
+              OutWriter
+            </div>
+            <div className="text-[11px] text-slate-500">
+              Local SEO & Content Engine
+            </div>
+          </div>
+        </div>
+
+        {/* Multi-Product Switcher */}
+        <div className="border-b border-slate-100 p-3">
+          <div className="mb-1.5 flex items-center justify-between">
+            <label
+              htmlFor="product-workspace-switcher"
+              className="text-[11px] font-medium uppercase tracking-wider text-slate-400"
+            >
+              Active Product Workspace
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowAddProduct(true)}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#4a3fd6] hover:bg-[#4a3fd6]/10"
+            >
+              <Plus className="h-3 w-3" />
+              Add Product
+            </button>
+          </div>
+          {products.length > 0 ? (
+            <select
+              id="product-workspace-switcher"
+              aria-label="Active Product Workspace"
+              value={activeProduct?.id ?? ""}
+              onChange={(e) => {
+                setActiveProductId(e.target.value);
+                if (activeView === "editor") {
+                  setActiveView("articles");
+                  setEditingArticleId(null);
+                }
+              }}
+              className="ow-select bg-slate-50 font-medium"
+            >
+              {products.map((prod) => (
+                <option key={prod.id} value={prod.id}>
+                  {prod.name} ({prod.website_url.replace(/^https?:\/\//, "")})
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="rounded-lg border border-dashed border-slate-200 px-2.5 py-2 text-xs text-slate-500">
+              No workspace yet
+            </div>
+          )}
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="flex-1 space-y-0.5 overflow-y-auto p-2.5">
+          {navItems.map((item) => {
+            const isSelected =
+              activeView === item.id ||
+              (item.id === "articles" && activeView === "editor");
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveView(item.id)}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                  isSelected
+                    ? "bg-[#4a3fd6]/10 text-[#4a3fd6]"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <span
+                  className={isSelected ? "text-[#4a3fd6]" : "text-slate-400"}
+                >
+                  {item.icon}
+                </span>
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* System Tray & Local CLI Runtime Footer */}
+        <div className="border-t border-slate-200 bg-slate-50/70 p-3 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 font-medium text-slate-700">
+              <Activity className="h-3.5 w-3.5 text-[#4a3fd6]" />
+              Background Cron
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                machineSettings?.scheduler_enabled
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-slate-200 text-slate-700"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  machineSettings?.scheduler_enabled
+                    ? "bg-emerald-500"
+                    : "bg-slate-400"
+                }`}
+              />
+              {machineSettings?.scheduler_enabled ? "Active" : "Paused"}
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+            <span>Local Subscription CLIs</span>
+            <button
+              type="button"
+              onClick={() => setActiveView("integrations")}
+              className="font-medium text-[#4a3fd6] hover:underline"
+            >
+              {cliStatusSummary}
+            </button>
+          </div>
+          {activeLocalModelLabel && (
+            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>Local Model</span>
+              <span className="truncate font-mono font-medium text-slate-700">
+                {activeLocalModelLabel}
+              </span>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 overflow-y-auto">
+        {shellError && (
+          <div
+            role="alert"
+            className="mx-6 mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-900"
+          >
+            {shellError}
+          </div>
+        )}
+        {loading ? (
+          <div className="flex h-full items-center justify-center text-sm text-slate-500">
+            Loading OutWriter workspace...
+          </div>
+        ) : !activeProduct ? (
+          <div className="mx-auto mt-24 max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
+            <h1 className="text-lg font-semibold text-slate-900">
+              Create Your First Product Workspace
+            </h1>
+            <p className="mt-2 text-sm text-slate-600">
+              OutWriter crawls your website into a Business Knowledge base and{" "}
+              <code className="font-mono">DESIGN.md</code> visual system, then
+              writes and publishes fact-verified articles locally using your
+              signed-in Claude, Codex, and Gemini CLIs.
+            </p>
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowAddProduct(true)}
+                className="ow-btn-primary px-4"
+              >
+                + Add Product Workspace
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {activeView === "home" && (
+              <HomeView
+                product={activeProduct}
+                onNavigate={setActiveView}
+                onOpenArticle={handleOpenArticle}
+              />
+            )}
+            {activeView === "knowledge" && (
+              <KnowledgeView product={activeProduct} />
+            )}
+            {activeView === "planner" && (
+              <PlannerView
+                product={activeProduct}
+                onOpenArticle={handleOpenArticle}
+              />
+            )}
+            {activeView === "improvements" && (
+              <ImprovementsView product={activeProduct} />
+            )}
+            {activeView === "articles" && (
+              <ArticlesView
+                product={activeProduct}
+                onOpenArticle={handleOpenArticle}
+              />
+            )}
+            {activeView === "editor" && editingArticleId && (
+              <ArticleEditorView
+                product={activeProduct}
+                articleId={editingArticleId}
+                onBack={() => setActiveView("articles")}
+              />
+            )}
+            {activeView === "citations" && (
+              <CitationsView product={activeProduct} />
+            )}
+            {activeView === "settings" && (
+              <SettingsView
+                product={activeProduct}
+                onProductSaved={handleProductUpdated}
+              />
+            )}
+            {activeView === "integrations" && (
+              <IntegrationsDoctorView
+                product={activeProduct}
+                machineSettings={machineSettings}
+                providers={providers}
+                onMachineSettingsChanged={setMachineSettings}
+                onProvidersRefreshed={setProviders}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Add Product Modal */}
+      {showAddProduct && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add Product Workspace"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <form
+            onSubmit={handleCreateProduct}
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+          >
+            <h2 className="text-base font-semibold text-slate-900">
+              Add Product Workspace
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Configure another company site in this local SQLite workspace.
+            </p>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label
+                  htmlFor="new-prod-name"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Product Name
+                </label>
+                <input
+                  id="new-prod-name"
+                  type="text"
+                  required
+                  value={newProdName}
+                  onChange={(e) => setNewProdName(e.target.value)}
+                  placeholder="e.g. Acme API"
+                  className="ow-input mt-1"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-prod-url"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Website URL
+                </label>
+                <input
+                  id="new-prod-url"
+                  type="url"
+                  required
+                  value={newProdUrl}
+                  onChange={(e) => setNewProdUrl(e.target.value)}
+                  placeholder="https://example.com"
+                  className="ow-input mt-1"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddProduct(false)}
+                className="ow-btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingProd}
+                className="ow-btn-primary"
+              >
+                {creatingProd ? "Creating..." : "Create Workspace"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
