@@ -315,23 +315,31 @@ jobs:
           HAS_APPLE_NOTARIZATION: ${{ secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
           HAS_WINDOWS_SIGNING: ${{ secrets.WINDOWS_CERTIFICATE != '' || secrets.WINDOWS_SIGN_COMMAND != '' }}
         run: |
-          set -euo pipefail
-          if [[ "$HAS_APPLE_SIGNING" == "true" && "$HAS_APPLE_NOTARIZATION" == "true" ]]; then
-            MAC_SIGN_NOTE="Signed with Apple Developer ID and notarized by Apple."
-          elif [[ "$HAS_APPLE_SIGNING" == "true" ]]; then
-            MAC_SIGN_NOTE="Signed with Apple Developer ID (notarization secrets not configured)."
-          else
-            MAC_SIGN_NOTE="Ad-hoc signed (`-`). On first launch on macOS, right-click `OutWriter.app` and choose Open (or run `xattr -cr /Applications/OutWriter.app`) if Gatekeeper warns."
-          fi
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
 
-          if [[ "$HAS_WINDOWS_SIGNING" == "true" ]]; then
-            WIN_SIGN_NOTE="Signed with Windows Authenticode certificate."
-          else
-            WIN_SIGN_NOTE="Unsigned Windows build. Windows SmartScreen may show an unrecognized app prompt on first run."
-          fi
+          has_apple = os.environ.get("HAS_APPLE_SIGNING") == "true"
+          has_notarization = os.environ.get("HAS_APPLE_NOTARIZATION") == "true"
+          has_windows = os.environ.get("HAS_WINDOWS_SIGNING") == "true"
+          repo = os.environ.get("GITHUB_REPOSITORY", "vicky002/outwriter")
 
-          cat > release-notes.md <<EOF
-          ## OutWriter Desktop Installers
+          if has_apple and has_notarization:
+              mac_note = "Signed with Apple Developer ID and notarized by Apple."
+          elif has_apple:
+              mac_note = "Signed with Apple Developer ID (notarization secrets not configured)."
+          else:
+              mac_note = (
+                  "Ad-hoc signed (`-`). On first launch on macOS, right-click `OutWriter.app` "
+                  "and choose Open (or run `xattr -cr /Applications/OutWriter.app`) if Gatekeeper warns."
+              )
+
+          if has_windows:
+              win_note = "Signed with Windows Authenticode certificate."
+          else:
+              win_note = "Unsigned Windows build. Windows SmartScreen may show an unrecognized app prompt on first run."
+
+          body = f"""## OutWriter Desktop Installers
 
           - **macOS (Apple Silicon `aarch64`)**: `OutWriter-macos-aarch64.dmg`
           - **macOS (Intel `x86_64`)**: `OutWriter-macos-x64.dmg`
@@ -341,19 +349,22 @@ jobs:
 
           ## Signing & Verification
 
-          - **macOS**: $MAC_SIGN_NOTE
-          - **Windows**: $WIN_SIGN_NOTE
+          - **macOS**: {mac_note}
+          - **Windows**: {win_note}
           - **Build provenance**: All release files carry GitHub Sigstore SLSA build provenance attestations.
 
           Verify an installer before running it:
 
           ```bash
-          gh attestation verify <installer-file> -R ${GITHUB_REPOSITORY}
+          gh attestation verify <installer-file> -R {repo}
           sha256sum -c SHA256SUMS.txt --ignore-missing
           ```
 
           > **Platform testing status:** OutWriter has been tested only on macOS so far. Windows installers are compiled and packaged automatically in GitHub Actions CI; Windows testers and issue reports are welcome.
-          EOF
+          """
+          import textwrap
+          Path("release-notes.md").write_text(textwrap.dedent(body), encoding="utf-8")
+          PY
 
       - name: Create GitHub Release with Installers
         uses: softprops/action-gh-release@v2
