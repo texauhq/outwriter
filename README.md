@@ -6,7 +6,9 @@ It runs directly against your existing local `claude`, `codex`, and `gemini` CLI
 
 ## Downloads & Platform Support
 
-GitHub Actions (`.github/workflows/build.yml`) automatically builds desktop installers for **macOS** (Apple Silicon `aarch64` `.dmg` and Intel `x86_64` `.dmg`) and **Windows** (`x64` `.msi` and `.exe`) on every `v*` release tag (attached to **GitHub Releases**) and as workflow artifacts on pushes to `main`.
+GitHub Actions (`.github/workflows/build.yml`) automatically builds desktop installers for **macOS** (Apple Silicon `aarch64` `.dmg` and Intel `x86_64` `.dmg`) and **Windows** (`x64` `.msi` and `-setup.exe`) on every `v*` release tag, attaches `SHA256SUMS.txt` and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
+
+See [`docs/release-signing.md`](docs/release-signing.md) for checksum/attestation verification commands and instructions for adding Apple Developer ID and Windows Authenticode certificates.
 
 > **Testing status:** OutWriter has been tested only on macOS so far. Windows installers are compiled and packaged automatically in GitHub Actions CI; feedback and bug reports from Windows users are welcome.
 

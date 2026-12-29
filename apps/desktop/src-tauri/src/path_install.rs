@@ -397,7 +397,7 @@ fn ensure_windows_user_path_contains(target_dir: &Path) -> Result<bool, String> 
             utf16.push(0);
             let bytes: Vec<u8> = utf16.into_iter().flat_map(u16::to_le_bytes).collect();
             let reg_val = RegValue {
-                bytes,
+                bytes: bytes.into(),
                 vtype: REG_EXPAND_SZ,
             };
             env_key

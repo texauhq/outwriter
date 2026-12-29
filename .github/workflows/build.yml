@@ -122,15 +122,132 @@ jobs:
           chmod +x "$DEST_BIN" || true
           test -s "$DEST_BIN"
 
-      - name: Build Tauri v2 Desktop Installers (unsigned/ad-hoc default)
+      - name: Configure macOS code signing & notarization
+        if: runner.os == 'macOS'
+        id: macos_sign
+        shell: bash
+        env:
+          RAW_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          RAW_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          RAW_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          RAW_APPLE_ID: ${{ secrets.APPLE_ID }}
+          RAW_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          RAW_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RAW_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          RAW_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          RAW_APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+          RAW_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RAW_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          write_env() {
+            local key="$1"
+            local val="$2"
+            if [[ -n "$val" ]]; then
+              {
+                echo "$key<<__OUTWRITER_EOF__"
+                printf '%s\n' "$val"
+                echo "__OUTWRITER_EOF__"
+              } >> "$GITHUB_ENV"
+            fi
+          }
+
+          if [[ -n "$RAW_APPLE_CERTIFICATE" && -n "$RAW_APPLE_SIGNING_IDENTITY" ]]; then
+            write_env "APPLE_CERTIFICATE" "$RAW_APPLE_CERTIFICATE"
+            write_env "APPLE_CERTIFICATE_PASSWORD" "$RAW_APPLE_CERTIFICATE_PASSWORD"
+            write_env "APPLE_SIGNING_IDENTITY" "$RAW_APPLE_SIGNING_IDENTITY"
+            if [[ -n "$RAW_APPLE_ID" && -n "$RAW_APPLE_PASSWORD" && -n "$RAW_APPLE_TEAM_ID" ]]; then
+              write_env "APPLE_ID" "$RAW_APPLE_ID"
+              write_env "APPLE_PASSWORD" "$RAW_APPLE_PASSWORD"
+              write_env "APPLE_TEAM_ID" "$RAW_APPLE_TEAM_ID"
+            elif [[ -n "$RAW_APPLE_API_KEY" && -n "$RAW_APPLE_API_ISSUER" && -n "$RAW_APPLE_API_KEY_PATH" ]]; then
+              write_env "APPLE_API_KEY" "$RAW_APPLE_API_KEY"
+              write_env "APPLE_API_ISSUER" "$RAW_APPLE_API_ISSUER"
+              write_env "APPLE_API_KEY_PATH" "$RAW_APPLE_API_KEY_PATH"
+            fi
+          else
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+          fi
+
+          if [[ -n "$RAW_TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            write_env "TAURI_SIGNING_PRIVATE_KEY" "$RAW_TAURI_SIGNING_PRIVATE_KEY"
+            write_env "TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$RAW_TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+          fi
+
+      - name: Configure Windows Authenticode signing
+        if: runner.os == 'Windows'
+        id: win_sign
+        shell: pwsh
+        env:
+          RAW_WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          RAW_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          RAW_WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+          RAW_WINDOWS_SIGN_COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
+          RAW_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RAW_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "extra_args=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $signConfigPath = Join-Path $env:RUNNER_TEMP "tauri-windows-sign.json"
+
+          if (-not [string]::IsNullOrWhiteSpace($env:RAW_WINDOWS_SIGN_COMMAND)) {
+            $cfg = @{
+              bundle = @{
+                windows = @{
+                  signCommand = $env:RAW_WINDOWS_SIGN_COMMAND
+                }
+              }
+            } | ConvertTo-Json -Depth 5
+            Set-Content -Path $signConfigPath -Value $cfg -Encoding utf8
+            Set-Content -Path $env:GITHUB_OUTPUT -Value "extra_args=--config `"$signConfigPath`"" -Encoding utf8
+          }
+          elseif (-not [string]::IsNullOrWhiteSpace($env:RAW_WINDOWS_CERTIFICATE)) {
+            $pfxPath = Join-Path $env:RUNNER_TEMP "outwriter-signing.pfx"
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:RAW_WINDOWS_CERTIFICATE))
+            if (-not [string]::IsNullOrWhiteSpace($env:RAW_WINDOWS_CERTIFICATE_PASSWORD)) {
+              $secPwd = ConvertTo-SecureString -String $env:RAW_WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+              $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\CurrentUser\My" -Password $secPwd
+            }
+            else {
+              $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\CurrentUser\My"
+            }
+            $tsUrl = if ([string]::IsNullOrWhiteSpace($env:RAW_WINDOWS_TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:RAW_WINDOWS_TIMESTAMP_URL }
+            $cfg = @{
+              bundle = @{
+                windows = @{
+                  certificateThumbprint = $cert.Thumbprint
+                  digestAlgorithm = "sha256"
+                  timestampUrl = $tsUrl
+                }
+              }
+            } | ConvertTo-Json -Depth 5
+            Set-Content -Path $signConfigPath -Value $cfg -Encoding utf8
+            Set-Content -Path $env:GITHUB_OUTPUT -Value "extra_args=--config `"$signConfigPath`"" -Encoding utf8
+          }
+
+          if (-not [string]::IsNullOrWhiteSpace($env:RAW_TAURI_SIGNING_PRIVATE_KEY)) {
+            @"
+          TAURI_SIGNING_PRIVATE_KEY<<__OUTWRITER_EOF__
+          $($env:RAW_TAURI_SIGNING_PRIVATE_KEY)
+          __OUTWRITER_EOF__
+          "@ | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            if (-not [string]::IsNullOrWhiteSpace($env:RAW_TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
+              @"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<__OUTWRITER_EOF__
+          $($env:RAW_TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+          __OUTWRITER_EOF__
+          "@ | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+
+      - name: Build Tauri v2 Desktop Installers
         uses: tauri-apps/tauri-action@v0
         env:
           CI: true
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
         with:
           projectPath: apps/desktop
-          args: ${{ matrix.tauri_args }}
+          args: ${{ matrix.tauri_args }} ${{ steps.win_sign.outputs.extra_args }}
 
       - name: Upload Desktop Installer Artifacts
         uses: actions/upload-artifact@v4
@@ -149,6 +266,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download macOS & Windows Installer Artifacts
         uses: actions/download-artifact@v4
@@ -156,18 +275,77 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
+      - name: Flatten release installers & generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-release
+          find release-artifacts -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \) -exec cp -v {} dist-release/ \;
+          dmg_count=$(find dist-release -maxdepth 1 -type f -name '*.dmg' | wc -l)
+          msi_count=$(find dist-release -maxdepth 1 -type f -name '*.msi' | wc -l)
+          exe_count=$(find dist-release -maxdepth 1 -type f -name '*.exe' | wc -l)
+          test "$dmg_count" -ge 2
+          test "$msi_count" -ge 1
+          test "$exe_count" -ge 1
+          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
+
+      - name: Attest Build Provenance (Sigstore / SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist-release/*'
+
+      - name: Compose release notes
+        shell: bash
+        env:
+          HAS_APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_SIGNING_IDENTITY != '' }}
+          HAS_APPLE_NOTARIZATION: ${{ secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+          HAS_WINDOWS_SIGNING: ${{ secrets.WINDOWS_CERTIFICATE != '' || secrets.WINDOWS_SIGN_COMMAND != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_APPLE_SIGNING" == "true" && "$HAS_APPLE_NOTARIZATION" == "true" ]]; then
+            MAC_SIGN_NOTE="Signed with Apple Developer ID and notarized by Apple."
+          elif [[ "$HAS_APPLE_SIGNING" == "true" ]]; then
+            MAC_SIGN_NOTE="Signed with Apple Developer ID (notarization secrets not configured)."
+          else
+            MAC_SIGN_NOTE="Ad-hoc signed (`-`). On first launch on macOS, right-click `OutWriter.app` and choose Open (or run `xattr -cr /Applications/OutWriter.app`) if Gatekeeper warns."
+          fi
+
+          if [[ "$HAS_WINDOWS_SIGNING" == "true" ]]; then
+            WIN_SIGN_NOTE="Signed with Windows Authenticode certificate."
+          else
+            WIN_SIGN_NOTE="Unsigned Windows build. Windows SmartScreen may show an unrecognized app prompt on first run."
+          fi
+
+          cat > release-notes.md <<EOF
+          ## OutWriter Desktop Installers
+
+          - **macOS (Apple Silicon `aarch64`)**: `.dmg`
+          - **macOS (Intel `x86_64`)**: `.dmg`
+          - **Windows (`x64`)**: `.msi` and `-setup.exe`
+          - **Checksums**: `SHA256SUMS.txt`
+
+          ## Signing & Verification
+
+          - **macOS**: $MAC_SIGN_NOTE
+          - **Windows**: $WIN_SIGN_NOTE
+          - **Build provenance**: All release files carry GitHub Sigstore SLSA build provenance attestations.
+
+          Verify an installer before running it:
+
+          ```bash
+          gh attestation verify <installer-file> -R texauhq/outwriter
+          sha256sum -c SHA256SUMS.txt --ignore-missing
+          ```
+
+          > **Platform testing status:** OutWriter has been tested only on macOS so far. Windows installers are compiled and packaged automatically in GitHub Actions CI; Windows testers and issue reports are welcome.
+          EOF
+
       - name: Create GitHub Release with Installers
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          files: release-artifacts/*
+          files: dist-release/*
+          body_path: release-notes.md
           generate_release_notes: true
-          body: |
-            ## OutWriter Desktop Installers
-
-            - **macOS (Apple Silicon `aarch64`)**: `.dmg`
-            - **macOS (Intel `x86_64`)**: `.dmg`
-            - **Windows (`x64`)**: `.msi` and `-setup.exe`
-
-            > **Platform testing status:** OutWriter has been tested only on macOS so far. Windows installers are built automatically in GitHub Actions CI; Windows testers and issue reports are welcome.
