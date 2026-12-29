@@ -229,16 +229,26 @@ export default function KnowledgeView({
           <button
             type="button"
             onClick={handleRereadWebsite}
-            className="ow-btn-secondary"
+            className={
+              sources.length === 0 && facts.length === 0
+                ? "ow-btn-primary"
+                : "ow-btn-secondary"
+            }
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Re-Read Website
+            {sources.length === 0 && facts.length === 0
+              ? "Crawl Website"
+              : "Re-Read Website"}
           </button>
           {tab === "facts" && (
             <button
               type="button"
               onClick={() => setShowAddFact((v) => !v)}
-              className="ow-btn-primary"
+              className={
+                sources.length === 0 && facts.length === 0
+                  ? "ow-btn-secondary"
+                  : "ow-btn-primary"
+              }
             >
               <Plus className="h-3.5 w-3.5" />
               Add Fact
@@ -321,7 +331,7 @@ export default function KnowledgeView({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search atomic claims via FTS5..."
+                placeholder="Search product facts, pricing, or claims..."
                 aria-label="Search Business Knowledge facts"
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-xs text-slate-900 focus:border-[#4a3fd6] focus:bg-white focus:outline-none"
               />
@@ -398,9 +408,40 @@ export default function KnowledgeView({
           {/* Facts List */}
           <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white shadow-xs">
             {facts.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                No matching facts found. Add a manual fact or click Re-Read Website.
-              </div>
+              sources.length === 0 &&
+              !searchQuery &&
+              selectedCategory === "all" ? (
+                <div className="p-8 text-center">
+                  <div className="text-sm font-semibold text-slate-900">
+                    No facts extracted yet for {product.name}
+                  </div>
+                  <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
+                    Crawl {product.website_url} to extract verified product claims, pricing, and policies, or add a fact manually.
+                  </p>
+                  <div className="mt-4 flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRereadWebsite}
+                      className="ow-btn-primary"
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      Crawl {product.website_url}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddFact(true)}
+                      className="ow-btn-secondary"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Fact Manually
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  No matching facts found. Try clearing your filter or adding a new fact.
+                </div>
+              )
             ) : (
               facts.map((fact) => {
                 const meta = FACT_CATEGORY_META[fact.category];

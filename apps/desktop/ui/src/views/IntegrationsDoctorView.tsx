@@ -23,9 +23,10 @@ import {
   ipc,
   parseMachineModelConfig,
 } from "../lib/ipc";
+import { formatProviderDetail } from "./OnboardingWizard";
 
 interface IntegrationsDoctorViewProps {
-  product: Product;
+  product: Product | null;
   machineSettings: MachineSettings | null;
   providers: ProviderHealth[];
   onMachineSettingsChanged: (settings: MachineSettings) => void;
@@ -80,13 +81,17 @@ export default function IntegrationsDoctorView({
   }, [machineSettings?.model_config_json]);
 
   const loadIntegrations = useCallback(async () => {
+    if (!product) {
+      setIntegrations([]);
+      return;
+    }
     try {
       const list = await ipc.listIntegrations(product.id);
       setIntegrations(list);
     } catch (err) {
       setErrorMessage(formatError(err));
     }
-  }, [product.id]);
+  }, [product]);
 
   useEffect(() => {
     setErrorMessage(null);
@@ -95,7 +100,7 @@ export default function IntegrationsDoctorView({
 
   const handleAddIntegration = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !endpointOrDir.trim()) return;
+    if (!product || !name.trim() || !endpointOrDir.trim()) return;
     setErrorMessage(null);
     const configJson =
       kind === "outrank_webhook"
@@ -299,302 +304,8 @@ export default function IntegrationsDoctorView({
         </div>
       )}
 
-      {/* Section 1: CMS Publishers */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <form
-          onSubmit={handleAddIntegration}
-          className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5"
-        >
-          <h2 className="text-sm font-semibold text-slate-900">
-            Add CMS Publisher ({product.name})
-          </h2>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700">
-              Publisher Kind
-            </label>
-            <select
-              value={kind}
-              onChange={(e) => setKind(e.target.value as IntegrationKind)}
-              className="ow-select mt-1"
-            >
-              <option value="outrank_webhook">Outrank Bearer Webhook</option>
-              <option value="sanity">Sanity CMS (Direct API + CDN Assets)</option>
-              <option value="payload">Payload CMS (Direct REST + Media)</option>
-              <option value="local_markdown">Local Markdown + Frontmatter</option>
-              <option value="wordpress">WordPress REST API</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700">
-              Integration Name
-            </label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Production Blog CMS"
-              className="ow-input mt-1"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700">
-              {kind === "outrank_webhook"
-                ? "Webhook Endpoint URL (POST /api/outrank)"
-                : kind === "local_markdown"
-                  ? "Local Output Directory"
-                  : kind === "sanity"
-                    ? "Sanity Project ID"
-                    : kind === "payload"
-                      ? "Payload CMS Site Base URL"
-                      : "WordPress Site URL"}
-            </label>
-            <input
-              type="text"
-              required
-              value={endpointOrDir}
-              onChange={(e) => setEndpointOrDir(e.target.value)}
-              placeholder={
-                kind === "outrank_webhook"
-                  ? "https://example.com/api/outrank"
-                  : kind === "local_markdown"
-                    ? "./content/blog"
-                    : kind === "sanity"
-                      ? "abc123xy"
-                      : "https://www.example.com"
-              }
-              className="ow-input mt-1 font-mono text-xs"
-            />
-          </div>
-
-          {kind === "sanity" && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Dataset
-                </label>
-                <input
-                  type="text"
-                  value={sanityDataset}
-                  onChange={(e) => setSanityDataset(e.target.value)}
-                  placeholder="production"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Document Type (<code className="font-mono">_type</code>)
-                </label>
-                <input
-                  type="text"
-                  value={sanityDocType}
-                  onChange={(e) => setSanityDocType(e.target.value)}
-                  placeholder="post"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-xs font-medium text-slate-700">
-                  Public Blog URL Prefix (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={sanityBlogPrefix}
-                  onChange={(e) => setSanityBlogPrefix(e.target.value)}
-                  placeholder="https://example.com/blog"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                />
-              </div>
-            </div>
-          )}
-
-          {kind === "payload" && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Posts Collection Slug
-                </label>
-                <input
-                  type="text"
-                  value={payloadCollection}
-                  onChange={(e) => setPayloadCollection(e.target.value)}
-                  placeholder="posts or blogs"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Media Collection Slug
-                </label>
-                <input
-                  type="text"
-                  value={payloadMediaCollection}
-                  onChange={(e) => setPayloadMediaCollection(e.target.value)}
-                  placeholder="media"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-xs font-medium text-slate-700">
-                  Auth Header Scheme
-                </label>
-                <select
-                  value={payloadAuthScheme}
-                  onChange={(e) => setPayloadAuthScheme(e.target.value)}
-                  className="ow-select mt-1"
-                >
-                  <option value="api_key">
-                    Payload Users API Key (Recommended)
-                  </option>
-                  <option value="bearer">Bearer / JWT Token</option>
-                </select>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  {payloadAuthScheme === "api_key"
-                    ? "Sends Authorization: users API-Key <key>"
-                    : "Sends Authorization: Bearer <token>"}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {kind === "wordpress" && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700">
-                WordPress Username
-              </label>
-              <input
-                type="text"
-                value={wpUsername}
-                onChange={(e) => setWpUsername(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
-            </div>
-          )}
-
-          {kind !== "local_markdown" && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700">
-                {kind === "outrank_webhook"
-                  ? "Bearer Access Token"
-                  : kind === "sanity"
-                    ? "Sanity API Write Token"
-                    : kind === "payload"
-                      ? "Payload API Key / Bearer Token"
-                      : "Application Password"}
-              </label>
-              <input
-                type="password"
-                value={secretToken}
-                onChange={(e) => setSecretToken(e.target.value)}
-                placeholder="Stored encrypted in local Vault"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
-            </div>
-          )}
-
-          <div className="flex items-center gap-4 text-xs">
-            <label className="inline-flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={isDefault}
-                onChange={(e) => setIsDefault(e.target.checked)}
-              />
-              Default publisher
-            </label>
-            <label className="inline-flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={handlesUpdates}
-                onChange={(e) => setHandlesUpdates(e.target.checked)}
-              />
-              Handles <code className="font-mono">update_article</code>
-            </label>
-          </div>
-
-          <button
-            type="submit"
-            className="ow-btn-primary w-full"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Save Integration
-          </button>
-        </form>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Configured Publishers ({integrations.length})
-          </h2>
-          {integrations.length === 0 ? (
-            <p className="mt-4 text-xs text-slate-500">
-              No CMS publishers configured yet for {product.name}. Add one on the left to enable publishing.
-            </p>
-          ) : (
-            <div className="mt-3 divide-y divide-slate-100">
-              {integrations.map((intg) => (
-                <div
-                  key={intg.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Webhook className="h-4 w-4 shrink-0 text-[#4a3fd6]" />
-                      <span className="text-sm font-semibold text-slate-900">
-                        {intg.name}
-                      </span>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                        {KIND_LABELS[intg.kind]}
-                      </span>
-                      {intg.is_default && (
-                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-[#4a3fd6]">
-                          Default
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 break-all font-mono text-[11px] text-slate-500">
-                      {intg.config_json}
-                    </div>
-                  </div>
-
-                <div className="flex items-center gap-2">
-                  {intg.kind === "outrank_webhook" && (
-                    <button
-                      type="button"
-                      onClick={() => void handleTestDelivery(intg.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      <Send className="h-3 w-3" />
-                      Send Test Delivery
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={`Delete integration ${intg.name}`}
-                    onClick={async () => {
-                      setErrorMessage(null);
-                      try {
-                        await ipc.deleteIntegration(intg.id);
-                        await loadIntegrations();
-                      } catch (err) {
-                        setErrorMessage(formatError(err));
-                      }
-                    }}
-                    className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Section 2: Local Subscription CLI Provider Doctor & Background Scheduler */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Section 1: Local Subscription CLI Provider Doctor & Background Scheduler */}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
           <div className="flex items-center justify-between">
             <div>
@@ -650,9 +361,7 @@ export default function IntegrationsDoctorView({
                     )}
                   </div>
                   <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                    {p.binary_path ?? "Not found in PATH"}
-                    {p.version ? ` · ${p.version}` : ""}
-                    {p.error ? ` · ${p.error}` : ""}
+                    {formatProviderDetail(p)}
                   </div>
                 </div>
               </div>
@@ -676,7 +385,7 @@ export default function IntegrationsDoctorView({
           </div>
         </div>
 
-        {/* Section 3: Machine Settings & Sidecar CLI Installer */}
+        {/* Section 2: Machine Settings & Sidecar CLI Installer */}
         <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5">
           <h2 className="text-sm font-semibold text-slate-900">
             Machine Runtime &amp; Sidecar CLI
@@ -749,7 +458,9 @@ export default function IntegrationsDoctorView({
               Headless CLI &amp; MCP Server (<code className="font-mono">outwriter</code> / <code className="font-mono">outwriter mcp</code>)
             </div>
             <p className="mt-1 text-[11px] text-slate-500">
-              Install the bundled sidecar binary to user PATH (`~/.local/bin/outwriter` on macOS; `%LOCALAPPDATA%\OutWriter\bin` on Windows).
+              Install the bundled sidecar binary to user PATH (
+              <code className="font-mono">~/.local/bin/outwriter</code> on macOS;{" "}
+              <code className="font-mono">%LOCALAPPDATA%\OutWriter\bin</code> on Windows).
             </p>
             <button
               type="button"
@@ -776,7 +487,7 @@ export default function IntegrationsDoctorView({
         </div>
       </div>
 
-      {/* Section 4: AI Model & Local Model Selection */}
+      {/* Section 3: AI Model & Local Model Selection */}
       {machineSettings && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1066,6 +777,306 @@ export default function IntegrationsDoctorView({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Section 4: CMS Publishers */}
+      {product ? (
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+          <form
+            onSubmit={handleAddIntegration}
+            className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5"
+          >
+            <h2 className="text-sm font-semibold text-slate-900">
+              Add CMS Publisher ({product.name})
+            </h2>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Publisher Kind
+              </label>
+              <select
+                value={kind}
+                onChange={(e) => setKind(e.target.value as IntegrationKind)}
+                className="ow-select mt-1"
+              >
+                <option value="outrank_webhook">Outrank Bearer Webhook</option>
+                <option value="sanity">Sanity CMS (Direct API + CDN Assets)</option>
+                <option value="payload">Payload CMS (Direct REST + Media)</option>
+                <option value="local_markdown">Local Markdown + Frontmatter</option>
+                <option value="wordpress">WordPress REST API</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Integration Name
+              </label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Production Blog CMS"
+                className="ow-input mt-1"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                {kind === "outrank_webhook"
+                  ? "Webhook Endpoint URL (POST /api/outrank)"
+                  : kind === "local_markdown"
+                    ? "Local Output Directory"
+                    : kind === "sanity"
+                      ? "Sanity Project ID"
+                      : kind === "payload"
+                        ? "Payload CMS Site Base URL"
+                        : "WordPress Site URL"}
+              </label>
+              <input
+                type="text"
+                required
+                value={endpointOrDir}
+                onChange={(e) => setEndpointOrDir(e.target.value)}
+                placeholder={
+                  kind === "outrank_webhook"
+                    ? "https://example.com/api/outrank"
+                    : kind === "local_markdown"
+                      ? "./content/blog"
+                      : kind === "sanity"
+                        ? "abc123xy"
+                        : "https://www.example.com"
+                }
+                className="ow-input mt-1 font-mono text-xs"
+              />
+            </div>
+
+            {kind === "sanity" && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Dataset
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityDataset}
+                    onChange={(e) => setSanityDataset(e.target.value)}
+                    placeholder="production"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Document Type (<code className="font-mono">_type</code>)
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityDocType}
+                    onChange={(e) => setSanityDocType(e.target.value)}
+                    placeholder="post"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Public Blog URL Prefix (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityBlogPrefix}
+                    onChange={(e) => setSanityBlogPrefix(e.target.value)}
+                    placeholder="https://example.com/blog"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+              </div>
+            )}
+
+            {kind === "payload" && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Posts Collection Slug
+                  </label>
+                  <input
+                    type="text"
+                    value={payloadCollection}
+                    onChange={(e) => setPayloadCollection(e.target.value)}
+                    placeholder="posts or blogs"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Media Collection Slug
+                  </label>
+                  <input
+                    type="text"
+                    value={payloadMediaCollection}
+                    onChange={(e) => setPayloadMediaCollection(e.target.value)}
+                    placeholder="media"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Auth Header Scheme
+                  </label>
+                  <select
+                    value={payloadAuthScheme}
+                    onChange={(e) => setPayloadAuthScheme(e.target.value)}
+                    className="ow-select mt-1"
+                  >
+                    <option value="api_key">
+                      Payload Users API Key (Recommended)
+                    </option>
+                    <option value="bearer">Bearer / JWT Token</option>
+                  </select>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {payloadAuthScheme === "api_key"
+                      ? "Sends Authorization: users API-Key <key>"
+                      : "Sends Authorization: Bearer <token>"}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {kind === "wordpress" && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  WordPress Username
+                </label>
+                <input
+                  type="text"
+                  value={wpUsername}
+                  onChange={(e) => setWpUsername(e.target.value)}
+                  className="ow-input mt-1"
+                />
+              </div>
+            )}
+
+            {kind !== "local_markdown" && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  {kind === "outrank_webhook"
+                    ? "Bearer Access Token"
+                    : kind === "sanity"
+                      ? "Sanity API Write Token"
+                      : kind === "payload"
+                        ? "Payload API Key / Bearer Token"
+                        : "Application Password"}
+                </label>
+                <input
+                  type="password"
+                  value={secretToken}
+                  onChange={(e) => setSecretToken(e.target.value)}
+                  placeholder="Stored encrypted in local Vault"
+                  className="ow-input mt-1"
+                />
+              </div>
+            )}
+
+            <div className="flex items-center gap-4 text-xs">
+              <label className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={isDefault}
+                  onChange={(e) => setIsDefault(e.target.checked)}
+                />
+                Default publisher
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={handlesUpdates}
+                  onChange={(e) => setHandlesUpdates(e.target.checked)}
+                />
+                Handles <code className="font-mono">update_article</code>
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              className="ow-btn-primary w-full"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Save Integration
+            </button>
+          </form>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Configured Publishers ({integrations.length})
+            </h2>
+            {integrations.length === 0 ? (
+              <p className="mt-4 text-xs text-slate-500">
+                No CMS publishers configured yet for {product.name}. Add one on the left to enable publishing.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-slate-100">
+                {integrations.map((intg) => (
+                  <div
+                    key={intg.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Webhook className="h-4 w-4 shrink-0 text-[#4a3fd6]" />
+                        <span className="text-sm font-semibold text-slate-900">
+                          {intg.name}
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                          {KIND_LABELS[intg.kind]}
+                        </span>
+                        {intg.is_default && (
+                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-[#4a3fd6]">
+                            Default
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 break-all font-mono text-[11px] text-slate-500">
+                        {intg.config_json}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {intg.kind === "outrank_webhook" && (
+                        <button
+                          type="button"
+                          onClick={() => void handleTestDelivery(intg.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Send className="h-3 w-3" />
+                          Send Test Delivery
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Delete integration ${intg.name}`}
+                        onClick={async () => {
+                          setErrorMessage(null);
+                          try {
+                            await ipc.deleteIntegration(intg.id);
+                            await loadIntegrations();
+                          } catch (err) {
+                            setErrorMessage(formatError(err));
+                          }
+                        }}
+                        className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 text-xs text-slate-600 shadow-xs">
+          Create a product workspace first in <strong>Home</strong> to configure per-product CMS publishers (Payload, Sanity, WordPress, webhooks, or local Markdown).
         </div>
       )}
     </div>

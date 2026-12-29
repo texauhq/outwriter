@@ -25,10 +25,11 @@ import {
 
 interface SettingsViewProps {
   product: Product;
+  initialTab?: SettingsTab;
   onProductSaved: (product: Product) => void;
 }
 
-type SettingsTab =
+export type SettingsTab =
   | "business"
   | "publishing"
   | "links"
@@ -39,9 +40,16 @@ const ALL_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function SettingsView({
   product,
+  initialTab,
   onProductSaved,
 }: SettingsViewProps): React.ReactElement {
-  const [tab, setTab] = useState<SettingsTab>("business");
+  const [tab, setTab] = useState<SettingsTab>(initialTab ?? "business");
+
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [initialTab]);
   const [draft, setDraft] = useState<Product>(product);
   const [competitors, setCompetitors] = useState<Competitor[]>([]);
   const [audiences, setAudiences] = useState<TargetAudience[]>([]);
