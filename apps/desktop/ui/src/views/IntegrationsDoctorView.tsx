@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   Plus,
   RefreshCw,
   Send,
@@ -11,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  AppUpdateInfo,
   InstallCliOutcome,
   Integration,
   IntegrationKind,
@@ -75,6 +77,9 @@ export default function IntegrationsDoctorView({
   );
   const [detectedLocalModels, setDetectedLocalModels] = useState<string[]>([]);
   const [detectingLocal, setDetectingLocal] = useState<boolean>(false);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
 
   useEffect(() => {
     setModelConfig(parseMachineModelConfig(machineSettings?.model_config_json));
@@ -480,6 +485,70 @@ export default function IntegrationsDoctorView({
                   <div className="mt-1 text-indigo-800">
                     {cliInstall.shell_hint}
                   </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-slate-100 pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-900">
+                  Desktop App Updates
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Signed in-app updates via GitHub Releases.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={async () => {
+                  setErrorMessage(null);
+                  setCheckingUpdate(true);
+                  try {
+                    const info = await ipc.checkForAppUpdate();
+                    setUpdateInfo(info);
+                  } catch (err) {
+                    setErrorMessage(formatError(err));
+                  } finally {
+                    setCheckingUpdate(false);
+                  }
+                }}
+                className="ow-btn-secondary"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`}
+                />
+                {checkingUpdate ? "Checking..." : "Check for Updates"}
+              </button>
+            </div>
+            {updateInfo && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-800">
+                <span>
+                  {updateInfo.available
+                    ? `OutWriter v${updateInfo.version} is available (current v${updateInfo.current_version}).`
+                    : `You are on the latest version (v${updateInfo.current_version}).`}
+                </span>
+                {updateInfo.available && (
+                  <button
+                    type="button"
+                    disabled={installingUpdate}
+                    onClick={async () => {
+                      setErrorMessage(null);
+                      setInstallingUpdate(true);
+                      try {
+                        await ipc.installAppUpdate();
+                      } catch (err) {
+                        setErrorMessage(formatError(err));
+                        setInstallingUpdate(false);
+                      }
+                    }}
+                    className="ow-btn-primary"
+                  >
+                    <Download className="h-3 w-3" />
+                    {installingUpdate ? "Installing..." : "Install & Restart"}
+                  </button>
                 )}
               </div>
             )}

@@ -1289,4 +1289,50 @@ describe("OutWriter Desktop UI", () => {
     ).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/FTS5/i)).not.toBeInTheDocument();
   });
+
+  it("shows in-app update banner on startup when update is available and checks updates manually in Integrations & Doctor", async () => {
+    const user = userEvent.setup();
+    const checkSpy = vi
+      .spyOn(ipc, "checkForAppUpdate")
+      .mockResolvedValueOnce({
+        available: true,
+        current_version: "0.1.0",
+        version: "0.1.1",
+        body: "Signed auto-updater release",
+        pub_date: "2026-12-29T18:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        available: false,
+        current_version: "0.1.0",
+        version: null,
+        body: null,
+        pub_date: null,
+      });
+    const installSpy = vi
+      .spyOn(ipc, "installAppUpdate")
+      .mockResolvedValue(true);
+
+    render(<App />);
+
+    expect(
+      await screen.findByText(/OutWriter v0\.1\.1 is available \(current v0\.1\.0\)\./i)
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Install & Restart/i })
+    );
+    await waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));
+
+    await user.click(
+      screen.getByRole("button", { name: /Integrations & Doctor/i })
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Check for Updates/i })
+    );
+
+    expect(
+      await screen.findByText(/You are on the latest version \(v0\.1\.0\)\./i)
+    ).toBeInTheDocument();
+    expect(checkSpy).toHaveBeenCalledTimes(2);
+  });
 });

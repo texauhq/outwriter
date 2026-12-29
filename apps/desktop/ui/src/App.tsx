@@ -3,6 +3,7 @@ import {
   Activity,
   BookOpen,
   Calendar,
+  Download,
   FileText,
   Home,
   Layers,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  AppUpdateInfo,
   Article,
   MachineSettings,
   Product,
@@ -150,6 +152,11 @@ export default function App(): React.ReactElement {
   const [loading, setLoading] = useState<boolean>(true);
   const [inOnboarding, setInOnboarding] = useState<boolean>(false);
   const [shellError, setShellError] = useState<string | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(
+    null
+  );
+  const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
+  const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
 
   const [showAddProduct, setShowAddProduct] = useState<boolean>(false);
   const [newProdName, setNewProdName] = useState<string>("");
@@ -186,6 +193,23 @@ export default function App(): React.ReactElement {
   useEffect(() => {
     void loadWorkspaceShell();
   }, [loadWorkspaceShell]);
+
+  useEffect(() => {
+    let active = true;
+    void ipc
+      .checkForAppUpdate()
+      .then((info) => {
+        if (active && info.available) {
+          setAvailableUpdate(info);
+        }
+      })
+      .catch(() => {
+        // Ignore silent startup update-check failures when offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!showAddProduct) return;
@@ -483,6 +507,44 @@ export default function App(): React.ReactElement {
 
       {/* Main Content Area */}
       <main className="flex-1 overflow-y-auto">
+        {availableUpdate?.available && !updateDismissed && (
+          <div className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-950">
+            <div className="flex items-center gap-2 font-medium">
+              <Download className="h-3.5 w-3.5 text-[#4a3fd6]" />
+              <span>
+                OutWriter v{availableUpdate.version} is available (current v
+                {availableUpdate.current_version}).
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={installingUpdate}
+                onClick={async () => {
+                  setShellError(null);
+                  setInstallingUpdate(true);
+                  try {
+                    await ipc.installAppUpdate();
+                  } catch (err) {
+                    setShellError(formatError(err));
+                    setInstallingUpdate(false);
+                  }
+                }}
+                className="ow-btn-primary"
+              >
+                {installingUpdate ? "Installing..." : "Install & Restart"}
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss update banner"
+                onClick={() => setUpdateDismissed(true)}
+                className="ow-btn-icon text-indigo-700 hover:bg-indigo-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         {shellError && (
           <div
             role="alert"

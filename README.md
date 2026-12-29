@@ -18,7 +18,7 @@ These links always point to the [latest GitHub Release](https://github.com/vicky
 | Windows | `x64` MSI (`.msi`) | [OutWriter-windows-x64.msi](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-windows-x64.msi) |
 | Verification | Checksums | [SHA256SUMS.txt](https://github.com/vicky002/outwriter/releases/latest/download/SHA256SUMS.txt) |
 
-GitHub Actions (`.github/workflows/build.yml`) builds these installers on every `v*` tag, attaches `SHA256SUMS.txt` and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
+GitHub Actions (`.github/workflows/build.yml`) builds these installers on every `v*` tag, attaches `SHA256SUMS.txt`, signed in-app updater manifests (`latest.json`), and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
 
 See [`docs/release-signing.md`](docs/release-signing.md) for checksum/attestation verification commands and instructions for adding Apple Developer ID and Windows Authenticode certificates.
 

@@ -25,6 +25,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": false,
     "targets": ["dmg", "app", "msi", "nsis"],
     "icon": [
       "icons/32x32.png",
@@ -36,5 +37,16 @@
     "externalBin": [
       "binaries/outwriter"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBFNkUwMTY1OEJGMTI3RUQKUldUdEovR0xaUUZ1RHZsbzJLdzRMSXU3NjNJS1l5UWF5dkJ1bllOTFVYcmJPMXAzemFPMHZkcG4K",
+      "endpoints": [
+        "https://github.com/vicky002/outwriter/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
