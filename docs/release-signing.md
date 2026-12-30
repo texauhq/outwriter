@@ -1,12 +1,12 @@
 # Release Signing and Verification
 
-GitHub Actions (`.github/workflows/build.yml`) builds macOS (`aarch64` and `x86_64` `.dmg`) and Windows (`x64` `.msi` and `-setup.exe`) installers on every `v*` tag and attaches them to GitHub Releases.
+GitHub Actions (`.github/workflows/build.yml`) builds macOS (`aarch64` and `x86_64` `.dmg`), Windows (`x64` `.msi` and `-setup.exe`), and Linux (`amd64` and `arm64` `.deb`) installers on every `v*` tag and attaches them to GitHub Releases.
 
 ## What Is Included Out of the Box
 
 Every release automatically includes:
 
-- **GitHub Sigstore SLSA build provenance attestations** (`actions/attest-build-provenance@v2`) for every `.dmg`, `.msi`, `.exe`, and `SHA256SUMS.txt`.
+- **GitHub Sigstore SLSA build provenance attestations** (`actions/attest-build-provenance@v2`) for every `.dmg`, `.msi`, `.exe`, `.deb`, and `SHA256SUMS.txt`.
 - **`SHA256SUMS.txt`** containing SHA-256 checksums for every release file.
 - **macOS ad-hoc signing (`-`)** when Apple Developer ID secrets are not configured.
 
