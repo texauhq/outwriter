@@ -946,7 +946,7 @@ mod tests {
             .await;
 
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .and(header("authorization", "Bearer outr_sched_tok"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"published": true})))
             .expect(1)
@@ -972,10 +972,10 @@ mod tests {
         let integration = Integration {
             id: new_uuid_v7(),
             product_id: product.id.clone(),
-            name: "Outrank Webhook".to_string(),
-            kind: IntegrationKind::OutrankWebhook,
+            name: "Custom Webhook".to_string(),
+            kind: IntegrationKind::Webhook,
             config_json: json!({
-                "endpoint_url": format!("{}/api/outrank", server.uri())
+                "endpoint_url": format!("{}/api/webhook", server.uri())
             })
             .to_string(),
             secret_ref: Some("sched_webhook_secret".to_string()),
@@ -1206,10 +1206,10 @@ mod tests {
         let integration = Integration {
             id: new_uuid_v7(),
             product_id: product.id.clone(),
-            name: "Outrank Webhook".to_string(),
-            kind: IntegrationKind::OutrankWebhook,
+            name: "Custom Webhook".to_string(),
+            kind: IntegrationKind::Webhook,
             config_json: json!({
-                "endpoint_url": format!("{}/api/outrank", server.uri())
+                "endpoint_url": format!("{}/api/webhook", server.uri())
             })
             .to_string(),
             secret_ref: Some("wake_webhook_secret".to_string()),
@@ -1277,7 +1277,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .and(header("authorization", "Bearer outr_wake_tok"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"published": true})))
             .expect(1)

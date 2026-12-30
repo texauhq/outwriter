@@ -3,7 +3,7 @@
 OutWriter supports two ways to publish articles, featured `2400x1260` covers, and inline `1600x900` diagrams into **Payload CMS** and **Sanity CMS**:
 
 1. **Direct Native API Integration (Recommended)**: OutWriter uploads your local `.webp` cover and inline diagrams directly to Payload's Media collection or Sanity's Assets CDN, rewrites all `./assets/*.webp` links inside `contentMarkdown` and `contentHtml` to the hosted CMS URLs, and creates or updates the post by `slug`. You do not need to configure S3/R2 or deploy custom webhook code.
-2. **Outrank-Compatible Bearer Webhook (`POST /api/outrank`)**: If your site already exposes an Outrank webhook route, OutWriter delivers wire-compatible JSON signed with `Authorization: Bearer <token>` and `X-Outrank-Signature: sha256=<hmac>`.
+2. **Custom Bearer Webhook (`POST /api/webhook`)**: If your site exposes a custom webhook route, OutWriter delivers JSON payloads signed with `Authorization: Bearer <token>`.
 
 ---
 
@@ -111,12 +111,12 @@ What OutWriter writes on each Sanity publish:
 
 ---
 
-## 3. Outrank-Compatible Bearer Webhook (`POST /api/outrank`)
+## 3. Custom Bearer Webhook (`POST /api/webhook`)
 
-Use this option if your Next.js app already has a custom `/api/outrank` route (for example converting Markdown into Sanity Portable Text blocks or Payload Lexical AST nodes on your server).
+Use this option if your Next.js app has a custom `/api/webhook` route (for example converting Markdown into Sanity Portable Text blocks or Payload Lexical AST nodes on your server).
 
 1. Configure an **S3 or Cloudflare R2 bucket** in **Articles & Settings -> Asset Storage & Workspace Sync** so generated covers and inline diagrams have public `https://` URLs before webhook dispatch.
-2. Add an **Outrank Bearer Webhook** integration pointing to `https://yourdomain.com/api/outrank` with your shared Bearer token.
+2. Add a **Custom Bearer Webhook** integration pointing to `https://yourdomain.com/api/webhook` with your shared Bearer token.
 3. Click **Send Test Delivery** in **Integrations & Doctor** to verify `HTTP 200` delivery.
 
 ### Webhook Payload Shape
@@ -147,7 +147,7 @@ Use this option if your Next.js app already has a custom `/api/outrank` route (f
   Same article object under `{ "event_type": "update_article", "timestamp": "...", "data": { "article": { ... } } }`.
 - Headers sent on every request:
   - `Authorization: Bearer <YOUR_SECRET>`
-  - `X-Outrank-Signature: sha256=<HMAC_SHA256_OF_RAW_BODY>`
+  - `Content-Type: application/json`
 
 ---
 

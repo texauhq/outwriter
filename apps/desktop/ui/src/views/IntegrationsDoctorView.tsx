@@ -36,7 +36,7 @@ interface IntegrationsDoctorViewProps {
 }
 
 const KIND_LABELS: Record<IntegrationKind, string> = {
-  outrank_webhook: "Outrank Bearer Webhook",
+  webhook: "Custom Bearer Webhook",
   sanity: "Sanity CMS (Direct API + CDN Assets)",
   payload: "Payload CMS (Direct REST + Media)",
   local_markdown: "Local Markdown + Assets",
@@ -51,7 +51,7 @@ export default function IntegrationsDoctorView({
   onProvidersRefreshed,
 }: IntegrationsDoctorViewProps): React.ReactElement {
   const [integrations, setIntegrations] = useState<Integration[]>([]);
-  const [kind, setKind] = useState<IntegrationKind>("outrank_webhook");
+  const [kind, setKind] = useState<IntegrationKind>("webhook");
   const [name, setName] = useState<string>("");
   const [endpointOrDir, setEndpointOrDir] = useState<string>("");
   const [wpUsername, setWpUsername] = useState<string>("");
@@ -108,7 +108,7 @@ export default function IntegrationsDoctorView({
     if (!product || !name.trim() || !endpointOrDir.trim()) return;
     setErrorMessage(null);
     const configJson =
-      kind === "outrank_webhook"
+      kind === "webhook"
         ? JSON.stringify({ endpoint_url: endpointOrDir.trim() })
         : kind === "local_markdown"
           ? JSON.stringify({
@@ -280,7 +280,7 @@ export default function IntegrationsDoctorView({
           CMS Integrations &amp; Provider Doctor
         </h1>
         <p className="text-xs text-slate-500">
-          Configure Sanity CMS, Payload CMS, Outrank Bearer Webhooks, WordPress REST, Local Markdown, local signed-in AI CLIs, and the{" "}
+          Configure Sanity CMS, Payload CMS, Custom Bearer Webhooks, WordPress REST, Local Markdown, local signed-in AI CLIs, and the{" "}
           <code className="font-mono">outwriter</code> sidecar CLI.
         </p>
       </div>
@@ -869,7 +869,7 @@ export default function IntegrationsDoctorView({
                 onChange={(e) => setKind(e.target.value as IntegrationKind)}
                 className="ow-select mt-1"
               >
-                <option value="outrank_webhook">Outrank Bearer Webhook</option>
+                <option value="webhook">Custom Bearer Webhook</option>
                 <option value="sanity">Sanity CMS (Direct API + CDN Assets)</option>
                 <option value="payload">Payload CMS (Direct REST + Media)</option>
                 <option value="local_markdown">Local Markdown + Frontmatter</option>
@@ -893,8 +893,8 @@ export default function IntegrationsDoctorView({
 
             <div>
               <label className="block text-xs font-medium text-slate-700">
-                {kind === "outrank_webhook"
-                  ? "Webhook Endpoint URL (POST /api/outrank)"
+                {kind === "webhook"
+                  ? "Webhook Endpoint URL (POST /api/webhook)"
                   : kind === "local_markdown"
                     ? "Local Output Directory"
                     : kind === "sanity"
@@ -909,8 +909,8 @@ export default function IntegrationsDoctorView({
                 value={endpointOrDir}
                 onChange={(e) => setEndpointOrDir(e.target.value)}
                 placeholder={
-                  kind === "outrank_webhook"
-                    ? "https://example.com/api/outrank"
+                  kind === "webhook"
+                    ? "https://example.com/api/webhook"
                     : kind === "local_markdown"
                       ? "./content/blog"
                       : kind === "sanity"
@@ -1028,7 +1028,7 @@ export default function IntegrationsDoctorView({
             {kind !== "local_markdown" && (
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  {kind === "outrank_webhook"
+                  {kind === "webhook"
                     ? "Bearer Access Token"
                     : kind === "sanity"
                       ? "Sanity API Write Token"
@@ -1110,7 +1110,7 @@ export default function IntegrationsDoctorView({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {intg.kind === "outrank_webhook" && (
+                      {intg.kind === "webhook" && (
                         <button
                           type="button"
                           onClick={() => void handleTestDelivery(intg.id)}

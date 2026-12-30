@@ -653,11 +653,11 @@ mod tests {
         let vault_path = dir.path().join("secrets.vault");
         let vault = Vault::new_file(&vault_path, b"32-byte-test-master-key-material!");
         vault
-            .set_secret("outrank_webhook_acmeapi", "outr_secret_token_123")
+            .set_secret("webhook_acmeapi", "wh_secret_token_123")
             .unwrap();
         let raw = std::fs::read(&vault_path).unwrap();
-        assert!(!String::from_utf8_lossy(&raw).contains("outr_secret_token_123"));
-        assert!(!String::from_utf8_lossy(&raw).contains("outrank_webhook_acmeapi"));
+        assert!(!String::from_utf8_lossy(&raw).contains("wh_secret_token_123"));
+        assert!(!String::from_utf8_lossy(&raw).contains("webhook_acmeapi"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -665,8 +665,8 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         assert_eq!(
-            vault.get_secret("outrank_webhook_acmeapi").unwrap().as_deref(),
-            Some("outr_secret_token_123")
+            vault.get_secret("webhook_acmeapi").unwrap().as_deref(),
+            Some("wh_secret_token_123")
         );
     }
 

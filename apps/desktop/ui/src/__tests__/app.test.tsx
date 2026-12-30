@@ -146,7 +146,7 @@ describe("OutWriter Desktop UI", () => {
 
     await user.click(screen.getByRole("button", { name: /Business Knowledge/i }));
 
-    // Verify category filter chips exist across Outrank's 9 categories
+    // Verify category filter chips exist across all 9 categories
     expect(await screen.findByRole("button", { name: /Offer & Prices/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Credentials & Proof/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /How We Work/i })).toBeInTheDocument();
@@ -231,7 +231,7 @@ describe("OutWriter Desktop UI", () => {
     // Integrations & Provider Doctor -> Install outwriter CLI to PATH
     await user.click(screen.getByRole("button", { name: /Integrations & Doctor/i }));
     expect(
-      (await screen.findAllByText(/Outrank Bearer Webhook/i)).length
+      (await screen.findAllByText(/Custom Bearer Webhook/i)).length
     ).toBeGreaterThan(0);
 
     const installBtn = screen.getByRole("button", {
@@ -542,8 +542,8 @@ describe("OutWriter Desktop UI", () => {
       "##### Deep H5 Benchmark",
       "###### Granular H6 Footnote",
       "> Verified 99.95% uptime SLA across batch endpoints.",
-      "1. Authenticate with Bearer token\n2. Verify HMAC-SHA256 signature",
-      '```typescript\nconst header = "x-outrank-signature";\n```',
+      "1. Authenticate with Bearer token\n2. Verify webhook payload schema",
+      '```typescript\nconst header = "x-webhook-signature";\n```',
     ].join("\n\n");
 
     const renderedHtml = markdownToHtml(gfmSample);
@@ -682,7 +682,7 @@ describe("OutWriter Desktop UI", () => {
     expect(afterRejected.quality_answers_json).toContain("250 req/sec burst");
   });
 
-  it("distinguishes Ready, Installed (Unverified), Needs Auth / Error, and Missing CLIs and restricts Send Test Delivery to outrank_webhook", async () => {
+  it("distinguishes Ready, Installed (Unverified), Needs Auth / Error, and Missing CLIs and restricts Send Test Delivery to webhook", async () => {
     const user = userEvent.setup();
 
     // 1. Startup getProviderHealth(false): 2 installed but unprobed, 1 missing
@@ -762,7 +762,7 @@ describe("OutWriter Desktop UI", () => {
     );
     expect(screen.getByText("Missing")).toBeInTheDocument();
 
-    // AcmeAPI has 2 integrations (1 outrank_webhook + 1 local_markdown): only 1 "Send Test Delivery" button renders!
+    // AcmeAPI has 2 integrations (1 webhook + 1 local_markdown): only 1 "Send Test Delivery" button renders!
     expect(
       screen.getAllByRole("button", { name: /Send Test Delivery/i })
     ).toHaveLength(1);
@@ -918,7 +918,7 @@ describe("OutWriter Desktop UI", () => {
     await user.click(
       screen.getByRole("button", { name: /Integrations & Doctor/i })
     );
-    const kindSelect = screen.getByDisplayValue("Outrank Bearer Webhook");
+    const kindSelect = screen.getByDisplayValue("Custom Bearer Webhook");
     await user.selectOptions(kindSelect, "sanity");
     expect(screen.getByText("Sanity Project ID")).toBeInTheDocument();
 
