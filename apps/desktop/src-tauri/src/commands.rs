@@ -40,7 +40,7 @@ use outwriter_engine::visuals::{
     BrandDesignTokens, CoverStyle, DesignSystemSyncResult, sync_product_design_md,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use outwriter_engine::sqlx::{self, Row};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::mpsc;
 

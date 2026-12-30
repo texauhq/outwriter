@@ -1664,6 +1664,7 @@ pub async fn run_from_env() -> Result<(), EngineError> {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use outwriter_engine::sqlx;
     use serde_json::Value;
 
     use super::*;

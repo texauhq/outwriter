@@ -1,5 +1,16 @@
 #![allow(clippy::double_must_use)]
 
+pub mod sqlx {
+    pub use sqlx_core::error::Error;
+    pub use sqlx_core::migrate;
+    pub use sqlx_core::query::query;
+    pub use sqlx_core::query_as::query_as;
+    pub use sqlx_core::query_scalar::query_scalar;
+    pub use sqlx_core::row::Row;
+    pub use sqlx_core::transaction::Transaction;
+    pub use sqlx_sqlite::{self as sqlite, Sqlite, SqlitePool};
+}
+
 pub mod articles;
 pub mod citations;
 pub mod db;
@@ -15,7 +26,7 @@ pub mod visuals;
 
 use std::sync::Arc;
 
-use sqlx::SqlitePool;
+use crate::sqlx::SqlitePool;
 use thiserror::Error;
 use tokio::sync::broadcast;
 

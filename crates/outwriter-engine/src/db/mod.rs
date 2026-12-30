@@ -4,10 +4,12 @@ pub mod sync;
 use std::path::Path;
 use std::time::Duration;
 
-use sqlx::sqlite::{
+use crate::sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
 };
-use sqlx::SqlitePool;
+use crate::sqlx::{self, SqlitePool};
+
+include!(concat!(env!("OUT_DIR"), "/embedded_migrations.rs"));
 
 use crate::EngineError;
 
@@ -31,7 +33,7 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, EngineError> {
         .connect_with(options)
         .await?;
 
-    sqlx::migrate!("./migrations").run(&pool).await?;
+    embedded_migrator().run(&pool).await?;
 
     sqlx::query(
         "INSERT OR IGNORE INTO machine_settings (
@@ -242,5 +244,20 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(after_delete, 0);
+    }
+
+    #[test]
+    fn embedded_migrator_matches_sqlx_core_directory_resolution() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations"));
+        let resolved = sqlx_core::migrate::resolve_blocking(dir).unwrap();
+        let embedded = embedded_migrator();
+        assert_eq!(embedded.migrations.len(), resolved.len());
+        for (emb, (res, _)) in embedded.migrations.iter().zip(resolved.iter()) {
+            assert_eq!(emb.version, res.version);
+            assert_eq!(emb.description, res.description);
+            assert_eq!(emb.migration_type, res.migration_type);
+            assert_eq!(emb.no_tx, res.no_tx);
+            assert_eq!(emb.checksum.as_ref(), res.checksum.as_ref());
+        }
     }
 }
