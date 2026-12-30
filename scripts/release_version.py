@@ -12,9 +12,13 @@ import sys
 from pathlib import Path
 
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
-CONVENTIONAL_HEADER_RE = re.compile(
-    r"^(?P<type>[a-zA-Z]+)(?:\([^)\r\n]*\))?(?P<breaking>!)?:\s+.+"
+SEMVER_FULL_RE = re.compile(
+    r"^v?(?P<ver>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$"
 )
+CONVENTIONAL_HEADER_RE = re.compile(
+    r"^(?P<type>[a-z]+)(?:\([^)\r\n]*\))?(?P<breaking>!)?:\s+.+"
+)
+SQUASH_PR_SUBJECT_RE = re.compile(r"\(#\d+\)\s*$")
 BREAKING_FOOTER_RE = re.compile(r"^(?:BREAKING CHANGE|BREAKING-CHANGE):\s+.+", re.MULTILINE)
 WORKSPACE_CRATES = ("outwriter-cli", "outwriter-desktop", "outwriter-engine")
 
@@ -57,12 +61,20 @@ def _classify_commits(commits: list[str], major: int) -> str | None:
             continue
         if BREAKING_FOOTER_RE.search(msg):
             has_breaking = True
-        for raw_line in msg.splitlines():
-            line = raw_line.strip().lstrip("*+- ").strip()
-            match = CONVENTIONAL_HEADER_RE.match(line)
+        lines = msg.splitlines()
+        subject = lines[0].strip()
+        candidate_headers = [subject]
+        if subject.startswith("Merge ") or SQUASH_PR_SUBJECT_RE.search(subject):
+            for body_line in lines[1:]:
+                stripped = body_line.strip()
+                if stripped.startswith("* "):
+                    candidate_headers.append(stripped[2:].strip())
+
+        for header in candidate_headers:
+            match = CONVENTIONAL_HEADER_RE.match(header)
             if not match:
                 continue
-            commit_type = match.group("type").lower()
+            commit_type = match.group("type")
             if match.group("breaking"):
                 has_breaking = True
             if commit_type == "feat":
@@ -148,7 +160,10 @@ def read_workspace_version(repo_root: Path) -> str:
 
 
 def apply_version_to_repo(repo_root: Path, new_version: str) -> str:
-    normalized = format_semver(parse_semver(new_version))
+    full_match = SEMVER_FULL_RE.match(new_version.strip())
+    if not full_match:
+        raise ValueError(f"Invalid SemVer version: {new_version!r}")
+    normalized = full_match.group("ver")
 
     # 1. Cargo.toml ([workspace.package] version only)
     cargo_toml_path = repo_root / "Cargo.toml"
@@ -238,10 +253,23 @@ def plan_from_git(
     ref: str,
     bump_override: str = "auto",
 ) -> dict[str, str]:
+    override = (bump_override or "auto").strip().lower()
+    if override == "none":
+        return {
+            "should_release": "false",
+            "release_version": "",
+            "release_tag": "",
+            "push_bump_commit": "false",
+            "reason": "bump_override is none",
+        }
+
     clean_ref = ref.strip()
     if clean_ref.startswith("refs/tags/v"):
         tag_name = clean_ref.removeprefix("refs/tags/")
-        version_str = format_semver(parse_semver(tag_name))
+        full_match = SEMVER_FULL_RE.match(tag_name)
+        if not full_match:
+            raise ValueError(f"Invalid SemVer tag: {tag_name!r}")
+        version_str = full_match.group("ver")
         return {
             "should_release": "true",
             "release_version": version_str,

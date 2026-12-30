@@ -262,9 +262,11 @@ class ReleaseVersionTests(unittest.TestCase):
         self.assertIn("release_bump:", content)
 
         # 3. test job fetches full git history/tags, runs unit tests, and exports plan outputs
+        #    without interpolating ${{ github.ref }} inside a shell run: block.
         self.assertIn("fetch-depth: 0", content)
         self.assertIn("python3 -m unittest scripts/test_release_version.py", content)
         self.assertIn("scripts/release_version.py plan", content)
+        self.assertNotIn('--ref "${{ github.ref }}"', content)
         for key in ("should_release:", "release_version:", "release_tag:", "push_bump_commit:"):
             self.assertIn(key, content)
 
@@ -279,15 +281,69 @@ class ReleaseVersionTests(unittest.TestCase):
         self.assertLess(apply_idx, vite_idx, "release_version apply must run before frontend build")
         self.assertLess(apply_idx, sidecar_idx, "release_version apply must run before CLI sidecar build")
 
-        # 5. publish-release gates on needs.test.outputs.should_release, commits/tags after build-desktop,
-        #    and uses RELEASE_TAG / tag_name instead of relying on GITHUB_REF_NAME == main.
+        # 5. publish-release gates on needs.test.outputs.should_release, checks out github.sha (not moving main),
+        #    verifies refs/tags/${RELEASE_TAG} provenance, pushes atomically, and uses RELEASE_TAG.
         publish_section = content[publish_job_idx:]
         self.assertIn("if: needs.test.outputs.should_release == 'true'", publish_section)
         self.assertIn("needs: [test, build-desktop]", publish_section)
+        self.assertIn("ref: ${{ github.sha }}", publish_section)
+        self.assertNotIn("ref: main", publish_section)
+        self.assertIn('refs/tags/${RELEASE_TAG}', publish_section)
+        self.assertIn("git push --atomic origin HEAD:refs/heads/main", publish_section)
         self.assertIn("chore: bump version to", publish_section)
         self.assertIn('os.environ["RELEASE_TAG"]', publish_section)
         self.assertNotIn('os.environ.get("GITHUB_REF_NAME"', publish_section)
         self.assertIn("tag_name: ${{ needs.test.outputs.release_tag }}", publish_section)
+
+    def test_docs_commit_with_conventional_prose_in_body_does_not_trigger_release(self) -> None:
+        docs_with_prose = release_version.compute_bump(
+            commits=[
+                "docs: document auto-release rules\n\n"
+                "- feat: triggers a patch bump while 0.x\n"
+                "- fix: triggers a patch bump\n"
+                "Fix: clarify Linux .deb verification instructions"
+            ],
+            current_version="0.1.1",
+            head_message="docs: document auto-release rules",
+            head_tags=[],
+            bump_override="auto",
+        )
+        self.assertEqual(docs_with_prose["should_release"], "false")
+
+        # Squash-merge commit on main with (* feat: ...) bullets in body still triggers
+        squash_merge = release_version.compute_bump(
+            commits=[
+                "Add Linux packaging (#4)\n\n* feat: add Linux .deb packaging\n* docs: update README"
+            ],
+            current_version="0.1.1",
+            head_message="Add Linux packaging (#4)",
+            head_tags=[],
+            bump_override="auto",
+        )
+        self.assertEqual(squash_merge["should_release"], "true")
+        self.assertEqual(squash_merge["release_version"], "0.1.2")
+
+    def test_prerelease_tag_passthrough_and_none_override_on_tag_ref(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._create_repo_fixture(root)
+            rc_plan = release_version.plan_from_git(
+                repo_root=root,
+                ref="refs/tags/v0.2.0-rc.1",
+                bump_override="auto",
+            )
+            self.assertEqual(rc_plan["should_release"], "true")
+            self.assertEqual(rc_plan["release_version"], "0.2.0-rc.1")
+            self.assertEqual(rc_plan["release_tag"], "v0.2.0-rc.1")
+            self.assertEqual(rc_plan["push_bump_commit"], "false")
+
+            none_on_tag = release_version.plan_from_git(
+                repo_root=root,
+                ref="refs/tags/v0.2.0",
+                bump_override="none",
+            )
+            self.assertEqual(none_on_tag["should_release"], "false")
+            self.assertEqual(none_on_tag["push_bump_commit"], "false")
 
 
 if __name__ == "__main__":
