@@ -28,7 +28,7 @@ pub use markdown::{LocalMarkdownConfig, LocalMarkdownPublisher};
 pub use payload::{PayloadConfig, PayloadPublisher};
 pub use sanity::{SanityConfig, SanityPublisher};
 pub use webhook::{
-    OutrankArticleDto, OutrankWebhookConfig, OutrankWebhookPublisher, retry_backoff_schedule,
+    WebhookArticleDto, WebhookConfig, WebhookPublisher, retry_backoff_schedule,
     validate_article_public_assets,
 };
 pub use wordpress::{WordPressConfig, WordPressRestPublisher};
@@ -527,8 +527,8 @@ impl PublisherService {
 
     pub fn publisher_for(&self, kind: IntegrationKind) -> Box<dyn Publisher> {
         match kind {
-            IntegrationKind::OutrankWebhook => Box::new(
-                OutrankWebhookPublisher::new(self.vault.clone())
+            IntegrationKind::Webhook => Box::new(
+                WebhookPublisher::new(self.vault.clone())
                     .with_client(self.http_client.clone())
                     .with_retry_base_delay(self.retry_base_delay)
                     .with_request_timeout(self.request_timeout),
@@ -731,9 +731,9 @@ impl PublisherService {
         integration_id: &str,
     ) -> Result<PublishReceipt, EngineError> {
         let integration = self.get_integration(integration_id).await?;
-        if integration.kind != IntegrationKind::OutrankWebhook {
+        if integration.kind != IntegrationKind::Webhook {
             return Err(EngineError::Validation(
-                "test webhook delivery is only supported for outrank_webhook integrations"
+                "test webhook delivery is only supported for webhook integrations"
                     .to_string(),
             ));
         }
@@ -1080,10 +1080,10 @@ mod tests {
         let int_a = Integration {
             id: new_uuid_v7(),
             product_id: product.id.clone(),
-            name: "Primary Outrank Webhook".to_string(),
-            kind: IntegrationKind::OutrankWebhook,
+            name: "Primary Custom Webhook".to_string(),
+            kind: IntegrationKind::Webhook,
             config_json: serde_json::json!({
-                "endpoint_url": format!("{}/api/outrank", server.uri())
+                "endpoint_url": format!("{}/api/webhook", server.uri())
             })
             .to_string(),
             secret_ref: Some("webhook_acmeapi_a".to_string()),
@@ -1149,7 +1149,7 @@ mod tests {
         insert_article(&pool, &article).await;
 
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .respond_with(ResponseTemplate::new(401).set_body_string("invalid token"))
             .up_to_n_times(1)
             .mount(&server)
@@ -1174,7 +1174,7 @@ mod tests {
 
         // Now mount 200 OK -> `test_webhook_delivery` + `publish_article` transitions to `published` and clears `publish_error`
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .and(header("authorization", "Bearer token_alpha_secret"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "ok": true
@@ -1249,7 +1249,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             md_test_err,
-            EngineError::Validation(ref msg) if msg.contains("only supported for outrank_webhook")
+            EngineError::Validation(ref msg) if msg.contains("only supported for webhook")
         ));
         assert!(!md_dir.exists(), "rejected test delivery must not write files");
 
@@ -1281,7 +1281,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             wp_test_err,
-            EngineError::Validation(ref msg) if msg.contains("only supported for outrank_webhook")
+            EngineError::Validation(ref msg) if msg.contains("only supported for webhook")
         ));
 
         // 3. Quality gating blocks publishing articles with failed fact audit, malformed audit JSON, or slop words

@@ -175,7 +175,7 @@ pub fn mcp_tools_catalog() -> Value {
         },
         {
             "name": "outwriter_publish_article",
-            "description": "Publish or update a generated article through a product's configured CMS integration (Payload CMS, Sanity CMS, Outrank webhook, WordPress, or local Markdown).",
+            "description": "Publish or update a generated article through a product's configured CMS integration (Payload CMS, Sanity CMS, custom webhook, WordPress, or local Markdown).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

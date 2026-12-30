@@ -1869,7 +1869,7 @@ mod tests {
         .await
         .unwrap_err();
         assert!(
-            matches!(test_deliv_err, EngineError::Validation(ref msg) if msg.contains("outrank_webhook")),
+            matches!(test_deliv_err, EngineError::Validation(ref msg) if msg.contains("webhook")),
             "test-webhook must reject non-webhook integration kinds: {test_deliv_err:?}"
         );
 

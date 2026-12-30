@@ -998,7 +998,7 @@ pub struct ImprovementTask {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IntegrationKind {
-    OutrankWebhook,
+    Webhook,
     LocalMarkdown,
     Wordpress,
     Sanity,
@@ -1008,7 +1008,7 @@ pub enum IntegrationKind {
 impl IntegrationKind {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::OutrankWebhook => "outrank_webhook",
+            Self::Webhook => "webhook",
             Self::LocalMarkdown => "local_markdown",
             Self::Wordpress => "wordpress",
             Self::Sanity => "sanity",
@@ -1022,7 +1022,7 @@ impl FromStr for IntegrationKind {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "outrank_webhook" => Ok(Self::OutrankWebhook),
+            "webhook" => Ok(Self::Webhook),
             "local_markdown" => Ok(Self::LocalMarkdown),
             "wordpress" => Ok(Self::Wordpress),
             "sanity" => Ok(Self::Sanity),

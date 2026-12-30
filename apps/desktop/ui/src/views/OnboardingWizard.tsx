@@ -964,7 +964,7 @@ export default function OnboardingWizard({
                           ? "Sanity CMS"
                           : next === "wordpress"
                             ? "WordPress Blog"
-                            : "Outrank Webhook"
+                            : "Custom Webhook"
                   );
                 }}
                 className="ow-select mt-1"
@@ -973,7 +973,7 @@ export default function OnboardingWizard({
                 <option value="payload">Payload CMS (REST + Media)</option>
                 <option value="sanity">Sanity CMS (API + CDN)</option>
                 <option value="wordpress">WordPress REST API</option>
-                <option value="outrank_webhook">Outrank Bearer Webhook</option>
+                <option value="webhook">Custom Bearer Webhook</option>
               </select>
             </div>
 

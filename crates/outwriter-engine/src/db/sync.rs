@@ -1626,9 +1626,9 @@ mod tests {
             id: new_uuid_v7(),
             product_id: prod.id.clone(),
             name: "AcmeAPI Production Webhook".into(),
-            kind: IntegrationKind::OutrankWebhook,
-            config_json: r#"{"endpoint":"https://acmeapi.example/api/outrank"}"#.into(),
-            secret_ref: Some("outrank_webhook_acmeapi".into()),
+            kind: IntegrationKind::Webhook,
+            config_json: r#"{"endpoint":"https://acmeapi.example/api/webhook"}"#.into(),
+            secret_ref: Some("webhook_acmeapi".into()),
             handles_updates: true,
             is_default: true,
             created_at: ts.clone(),
@@ -1673,7 +1673,7 @@ mod tests {
         assert!(!json.contains("machine_settings"));
         assert_eq!(
             exported.integrations[0].secret_ref.as_deref(),
-            Some("outrank_webhook_acmeapi")
+            Some("webhook_acmeapi")
         );
 
         // Import onto fresh Machine B -> all 12 entities inserted, scheduler stays false
