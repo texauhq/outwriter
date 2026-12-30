@@ -26,7 +26,7 @@ On Ubuntu / Debian, install the `.deb` package (which also installs the `outwrit
 sudo apt install ./OutWriter-linux-amd64.deb   # or ./OutWriter-linux-arm64.deb
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) builds these installers on every `v*` tag, attaches `SHA256SUMS.txt`, signed in-app updater manifests (`latest.json`), and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
+GitHub Actions (`.github/workflows/build.yml`) bumps the workspace version, tags a `v*` release when `feat:` or `fix:` commits merge to `main` (or on manual `v*` tags), builds these installers, attaches `SHA256SUMS.txt`, signed in-app updater manifests (`latest.json`), and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
 
 See [`docs/release-signing.md`](docs/release-signing.md) for checksum/attestation verification commands and instructions for adding Apple Developer ID and Windows Authenticode certificates.
 
