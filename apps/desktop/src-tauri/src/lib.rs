@@ -4,6 +4,7 @@ pub mod commands;
 pub mod path_install;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use outwriter_engine::db::init_pool;
@@ -31,6 +32,7 @@ pub const MENU_ID_QUIT: &str = "quit_outwriter";
 pub struct AppState {
     controller: DesktopController,
     shutdown_tx: Mutex<Option<watch::Sender<bool>>>,
+    tray_available: AtomicBool,
 }
 
 impl AppState {
@@ -38,11 +40,20 @@ impl AppState {
         Self {
             controller,
             shutdown_tx: Mutex::new(Some(shutdown_tx)),
+            tray_available: AtomicBool::new(false),
         }
     }
 
     pub fn controller(&self) -> &DesktopController {
         &self.controller
+    }
+
+    pub fn set_tray_available(&self, available: bool) {
+        self.tray_available.store(available, Ordering::Relaxed);
+    }
+
+    pub fn is_tray_available(&self) -> bool {
+        self.tray_available.load(Ordering::Relaxed)
     }
 
     pub fn signal_shutdown(&self) {
@@ -176,8 +187,15 @@ pub async fn open_desktop_controller(
     ))
 }
 
+pub fn should_prevent_close_to_tray_with_availability(
+    scheduler_enabled: bool,
+    tray_available: bool,
+) -> bool {
+    scheduler_enabled && tray_available
+}
+
 pub fn should_prevent_close_to_tray(scheduler_enabled: bool) -> bool {
-    scheduler_enabled
+    should_prevent_close_to_tray_with_availability(scheduler_enabled, true)
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -283,7 +301,19 @@ pub fn run() {
             });
 
             app.manage(AppState::new(controller, shutdown_tx));
-            setup_system_tray(app.handle())?;
+            match setup_system_tray(app.handle()) {
+                Ok(()) => {
+                    app.state::<AppState>().set_tray_available(true);
+                }
+                Err(err) => {
+                    #[cfg(target_os = "linux")]
+                    eprintln!(
+                        "warning: system tray unavailable on this Linux desktop environment ({err}); continuing without tray icon"
+                    );
+                    #[cfg(not(target_os = "linux"))]
+                    return Err(err.into());
+                }
+            }
 
             Ok(())
         })
@@ -291,7 +321,10 @@ pub fn run() {
             if window.label() == "main"
                 && let WindowEvent::CloseRequested { api, .. } = event
                 && let Some(state) = window.try_state::<AppState>()
-                && should_prevent_close_to_tray(state.controller().is_scheduler_enabled())
+                && should_prevent_close_to_tray_with_availability(
+                    state.controller().is_scheduler_enabled(),
+                    state.is_tray_available(),
+                )
             {
                 api.prevent_close();
                 let _ = window.hide();
@@ -419,6 +452,13 @@ mod tests {
                 dir.display()
             );
         }
+        if cfg!(target_os = "linux") && std::env::var_os("OUTWRITER_DATA_DIR").is_none() {
+            assert!(
+                dir.to_string_lossy().ends_with("outwriter"),
+                "Linux data dir must end with outwriter, got {}",
+                dir.display()
+            );
+        }
 
         let tmp = tempfile::tempdir().unwrap();
         let (resolved_dir, resolved_db) = resolve_desktop_data_and_db_paths(Some(tmp.path()));
@@ -438,5 +478,9 @@ mod tests {
         assert!(should_prevent_close_to_tray(
             controller.is_scheduler_enabled()
         ));
+        assert!(should_prevent_close_to_tray_with_availability(true, true));
+        assert!(!should_prevent_close_to_tray_with_availability(true, false));
+        assert!(!should_prevent_close_to_tray_with_availability(false, true));
+        assert!(!should_prevent_close_to_tray_with_availability(false, false));
     }
 }

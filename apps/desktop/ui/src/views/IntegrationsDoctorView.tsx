@@ -464,7 +464,7 @@ export default function IntegrationsDoctorView({
             </div>
             <p className="mt-1 text-[11px] text-slate-500">
               Install the bundled sidecar binary to user PATH (
-              <code className="font-mono">~/.local/bin/outwriter</code> on macOS;{" "}
+              <code className="font-mono">~/.local/bin/outwriter</code> on macOS/Linux;{" "}
               <code className="font-mono">%LOCALAPPDATA%\OutWriter\bin</code> on Windows).
             </p>
             <button

@@ -1,6 +1,6 @@
 # OutWriter
 
-OutWriter is a local-first content research, technical writing, brand-diagram rendering, and CMS publishing desktop app and CLI built in Rust and Tauri v2 for macOS and Windows.
+OutWriter is a local-first content research, technical writing, brand-diagram rendering, and CMS publishing desktop app and CLI built in Rust and Tauri v2 for macOS, Windows, and Linux.
 
 It runs directly against your existing local `claude`, `codex`, and `gemini` CLI subscriptions, stores all state in a local SQLite database with an encrypted secrets vault, and ships with zero SaaS accounts, credit meters, or telemetry.
 
@@ -16,13 +16,21 @@ These links always point to the [latest GitHub Release](https://github.com/vicky
 | macOS (Intel) | `x86_64` `.dmg` | [OutWriter-macos-x64.dmg](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-macos-x64.dmg) |
 | Windows | `x64` Installer (`.exe`) | [OutWriter-windows-x64-setup.exe](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-windows-x64-setup.exe) |
 | Windows | `x64` MSI (`.msi`) | [OutWriter-windows-x64.msi](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-windows-x64.msi) |
+| Linux (Ubuntu / Debian) | `amd64` `.deb` | [OutWriter-linux-amd64.deb](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-linux-amd64.deb) |
+| Linux (Ubuntu / Debian) | `arm64` `.deb` | [OutWriter-linux-arm64.deb](https://github.com/vicky002/outwriter/releases/latest/download/OutWriter-linux-arm64.deb) |
 | Verification | Checksums | [SHA256SUMS.txt](https://github.com/vicky002/outwriter/releases/latest/download/SHA256SUMS.txt) |
+
+On Ubuntu / Debian, install the `.deb` package (which also installs the `outwriter` CLI to `/usr/bin/outwriter`):
+
+```bash
+sudo apt install ./OutWriter-linux-amd64.deb   # or ./OutWriter-linux-arm64.deb
+```
 
 GitHub Actions (`.github/workflows/build.yml`) builds these installers on every `v*` tag, attaches `SHA256SUMS.txt`, signed in-app updater manifests (`latest.json`), and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
 
 See [`docs/release-signing.md`](docs/release-signing.md) for checksum/attestation verification commands and instructions for adding Apple Developer ID and Windows Authenticode certificates.
 
-> **Testing status:** OutWriter has been tested only on macOS so far. Windows installers are compiled and packaged automatically in GitHub Actions CI; feedback and bug reports from Windows users are welcome.
+> **Testing status:** OutWriter has been tested on macOS. Windows and Linux `.deb` installers are built and packaged automatically in GitHub Actions CI; feedback and bug reports from Windows and Linux users are welcome.
 
 ## What OutWriter Does
 

@@ -26,14 +26,25 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": false,
-    "targets": ["dmg", "app", "msi", "nsis"],
+    "targets": ["dmg", "app", "msi", "nsis", "deb"],
+    "category": "Productivity",
+    "shortDescription": "Local-first content research, brand diagram rendering, and CMS publishing",
+    "longDescription": "OutWriter is a local-first desktop app, CLI, and MCP server for content research, brand visual generation, and multi-CMS publishing.",
+    "homepage": "https://github.com/vicky002/outwriter",
+    "license": "MIT",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "section": "utils"
+      }
+    },
     "externalBin": [
       "binaries/outwriter"
     ]

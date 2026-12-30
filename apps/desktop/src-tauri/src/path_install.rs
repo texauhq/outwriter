@@ -448,7 +448,7 @@ pub fn install_cli_to_user_path() -> Result<InstallCliOutcome, String> {
             None
         } else {
             Some(format!(
-                "Add `{dir}` to your shell PATH (for example in ~/.zshrc: `export PATH=\"{dir}:$PATH\"`).",
+                "Add `{dir}` to your shell PATH (for example in ~/.zshrc or ~/.bashrc: `export PATH=\"{dir}:$PATH\"`).",
                 dir = target_dir.display()
             ))
         };
