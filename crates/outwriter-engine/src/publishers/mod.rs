@@ -12,8 +12,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use crate::sqlx::sqlite::SqliteRow;
+use crate::sqlx::{self, Row, SqlitePool};
 
 use crate::EngineError;
 use crate::articles::pipeline::{parse_stored_fact_audit_fail_closed, row_to_article};

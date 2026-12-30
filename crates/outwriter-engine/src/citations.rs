@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use crate::sqlx::sqlite::SqliteRow;
+use crate::sqlx::{self, Row, SqlitePool};
 use url::Url;
 
 use crate::EngineError;

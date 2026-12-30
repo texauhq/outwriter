@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use std::str::FromStr;
 
 use chrono::DateTime;
-use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use crate::sqlx::sqlite::SqliteRow;
+use crate::sqlx::{self, Row, Sqlite, SqlitePool, Transaction};
 
 use crate::db::products::{row_to_competitor, row_to_product, row_to_target_audience};
 use crate::models::{

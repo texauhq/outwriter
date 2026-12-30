@@ -14,6 +14,7 @@ use outwriter_engine::providers::cli::{
     CliKind, CliRequest, CliResponse, CliRunner, CliStreamEvent, StageRole,
 };
 use outwriter_engine::secrets::Vault;
+use outwriter_engine::sqlx;
 use outwriter_engine::{EngineError, OutWriterEngine};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

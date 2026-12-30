@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
-use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use crate::sqlx::sqlite::SqliteRow;
+use crate::sqlx::{self, Row, SqlitePool};
 
 use crate::models::{Competitor, MachineSettings, Product, TargetAudience, VaultMode};
 use crate::EngineError;

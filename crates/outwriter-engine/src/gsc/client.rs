@@ -8,8 +8,8 @@ use std::time::Duration;
 use chrono::{Duration as ChronoDuration, NaiveDate, Utc};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use crate::sqlx::sqlite::SqliteRow;
+use crate::sqlx::{self, Row, SqlitePool};
 use url::Url;
 
 use crate::EngineError;

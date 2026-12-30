@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use chrono::{Datelike, Duration as ChronoDuration, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use crate::sqlx::sqlite::SqliteRow;
+use crate::sqlx::{self, Row, Sqlite, SqlitePool, Transaction};
 use tokio::sync::mpsc;
 
 use crate::EngineError;

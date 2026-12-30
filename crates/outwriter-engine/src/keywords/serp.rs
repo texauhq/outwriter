@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use crate::sqlx::{self, Row, SqlitePool};
 use url::Url;
 
 use crate::EngineError;

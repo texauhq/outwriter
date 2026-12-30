@@ -67,6 +67,8 @@ jobs:
     name: Package Desktop (${{ matrix.target }})
     needs: test
     runs-on: ${{ matrix.platform }}
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
     strategy:
       fail-fast: false
       matrix:

@@ -13,6 +13,7 @@ use crate::gsc::improvements::row_to_improvement_task;
 use crate::keywords::chat::row_to_scheduled_keyword;
 use crate::models::{ArticleStatus, Product, now_utc_iso};
 use crate::publishers::{PublishMode, PublisherService};
+use crate::sqlx;
 use crate::{EngineError, OutWriterEngine};
 
 pub const DEFAULT_SCHEDULER_INTERVAL: Duration = Duration::from_secs(60);
