@@ -1,5 +1,6 @@
 pub mod markdown;
 pub mod payload;
+pub mod portable_text;
 pub mod sanity;
 pub mod webhook;
 pub mod wordpress;
@@ -26,7 +27,7 @@ use crate::secrets::Vault;
 
 pub use markdown::{LocalMarkdownConfig, LocalMarkdownPublisher};
 pub use payload::{PayloadConfig, PayloadPublisher};
-pub use sanity::{SanityConfig, SanityPublisher};
+pub use sanity::{SanityBodyFormat, SanityConfig, SanityPublisher};
 pub use webhook::{
     OutrankArticleDto, OutrankWebhookConfig, OutrankWebhookPublisher, retry_backoff_schedule,
     validate_article_public_assets,
