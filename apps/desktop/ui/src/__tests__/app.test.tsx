@@ -921,6 +921,8 @@ describe("OutWriter Desktop UI", () => {
     const kindSelect = screen.getByDisplayValue("Custom Bearer Webhook");
     await user.selectOptions(kindSelect, "sanity");
     expect(screen.getByText("Sanity Project ID")).toBeInTheDocument();
+    expect(screen.getByLabelText("Body Field")).toHaveValue("body");
+    expect(screen.getByLabelText("Body Format")).toHaveValue("portable_text");
 
     await user.selectOptions(kindSelect, "payload");
     expect(screen.getByText("Payload CMS Site Base URL")).toBeInTheDocument();

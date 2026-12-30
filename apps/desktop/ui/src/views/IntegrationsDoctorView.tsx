@@ -57,6 +57,14 @@ export default function IntegrationsDoctorView({
   const [wpUsername, setWpUsername] = useState<string>("");
   const [sanityDataset, setSanityDataset] = useState<string>("production");
   const [sanityDocType, setSanityDocType] = useState<string>("post");
+  const [sanityBodyField, setSanityBodyField] = useState<string>("body");
+  const [sanityBodyFormat, setSanityBodyFormat] = useState<
+    "portable_text" | "markdown" | "html"
+  >("portable_text");
+  const [sanityImageBlockType, setSanityImageBlockType] =
+    useState<string>("image");
+  const [sanityCodeBlockType, setSanityCodeBlockType] = useState<string>("");
+  const [sanityTableBlockType, setSanityTableBlockType] = useState<string>("");
   const [sanityBlogPrefix, setSanityBlogPrefix] = useState<string>("");
   const [payloadCollection, setPayloadCollection] = useState<string>("posts");
   const [payloadMediaCollection, setPayloadMediaCollection] =
@@ -124,6 +132,11 @@ export default function IntegrationsDoctorView({
                 document_type: sanityDocType.trim() || "post",
                 publish_immediately: true,
                 site_blog_url_prefix: sanityBlogPrefix.trim() || null,
+                body_field: sanityBodyField.trim() || "body",
+                body_format: sanityBodyFormat,
+                image_block_type: sanityImageBlockType.trim() || "image",
+                code_block_type: sanityCodeBlockType.trim() || null,
+                table_block_type: sanityTableBlockType.trim() || null,
               })
             : kind === "payload"
               ? JSON.stringify({
@@ -947,7 +960,81 @@ export default function IntegrationsDoctorView({
                     className="ow-input mt-1 font-mono text-xs"
                   />
                 </div>
-                <div className="col-span-2">
+                <div>
+                  <label
+                    htmlFor="sanity-body-field"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Body Field
+                  </label>
+                  <input
+                    id="sanity-body-field"
+                    type="text"
+                    value={sanityBodyField}
+                    onChange={(e) => setSanityBodyField(e.target.value)}
+                    placeholder="body"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="sanity-body-format"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Body Format
+                  </label>
+                  <select
+                    id="sanity-body-format"
+                    value={sanityBodyFormat}
+                    onChange={(e) =>
+                      setSanityBodyFormat(
+                        e.target.value as "portable_text" | "markdown" | "html"
+                      )
+                    }
+                    className="ow-select mt-1 text-xs"
+                  >
+                    <option value="portable_text">Portable Text (JSON)</option>
+                    <option value="markdown">Markdown String</option>
+                    <option value="html">HTML String</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Image Block Type
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityImageBlockType}
+                    onChange={(e) => setSanityImageBlockType(e.target.value)}
+                    placeholder="image"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Code Block Type (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityCodeBlockType}
+                    onChange={(e) => setSanityCodeBlockType(e.target.value)}
+                    placeholder="code or codeBlock"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Table Block Type (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityTableBlockType}
+                    onChange={(e) => setSanityTableBlockType(e.target.value)}
+                    placeholder="table"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-medium text-slate-700">
                     Public Blog URL Prefix (Optional)
                   </label>

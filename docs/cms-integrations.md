@@ -86,7 +86,7 @@ outwriter integrations upsert \
 
 What OutWriter writes on each Sanity publish:
 - Uploads the cover `.webp` and all inline diagrams to `POST https://<project_id>.api.sanity.io/v2024-01-01/assets/images/<dataset>`.
-- Rewrites inline Markdown and HTML image links to `https://cdn.sanity.io/images/<project_id>/<dataset>/...`.
+- Converts Markdown + uploaded inline diagrams into **Portable Text** JSON blocks in `body` (referencing uploaded Sanity asset `_id`s), with headings, formatting marks, links, lists, blockquotes, code blocks, and tables.
 - Upserts `_id: "outwriter-<slug>"` (or `"drafts.outwriter-<slug>"` if `publish_immediately` is `false`) via `createOrReplace` with:
   ```json
   {
@@ -94,20 +94,32 @@ What OutWriter writes on each Sanity publish:
     "_type": "post",
     "title": "Article Title",
     "slug": { "_type": "slug", "current": "your-slug" },
-    "metaDescription": "120-160 char meta description",
     "excerpt": "120-160 char meta description",
     "mainImage": {
       "_type": "image",
       "alt": "Descriptive alt text",
       "asset": { "_type": "reference", "_ref": "image-..." }
     },
-    "imageUrl": "https://cdn.sanity.io/images/...",
-    "contentMarkdown": "## ...",
-    "contentHtml": "<h2>...</h2>",
-    "tags": ["tag-1", "tag-2"],
+    "body": [
+      {
+        "_key": "b0001",
+        "_type": "block",
+        "style": "h2",
+        "markDefs": [],
+        "children": [{ "_key": "s0002", "_type": "span", "text": "Section Title", "marks": [] }]
+      }
+    ],
     "publishedAt": "2026-12-29T07:00:00.000Z"
   }
   ```
+
+Optional `SanityConfig` schema-mapping fields:
+- `body_field` (default `"body"`): target field name for the article body.
+- `body_format` (default `"portable_text"`): `"portable_text"`, `"markdown"`, or `"html"`.
+- `image_block_type` (default `"image"`): `_type` used for `mainImage` and inline Portable Text image blocks (e.g. `"figure"`).
+- `code_block_type` (default `null`): optional custom block `_type` for fenced code blocks (e.g. `"code"` or `"codeBlock"`). When unset, code blocks emit standard Portable Text blocks with `"code"` marks.
+- `table_block_type` (default `null`): optional custom block `_type` for GFM tables (e.g. `"table"`). When unset, tables emit standard Portable Text bullet blocks.
+- `include_raw_content_fields` (default `false`): when `true`, also writes `metaDescription`, `contentMarkdown`, `contentHtml`, `tags`, and `imageUrl` for legacy custom schemas.
 
 ---
 

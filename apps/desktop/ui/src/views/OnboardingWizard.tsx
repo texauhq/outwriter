@@ -354,6 +354,9 @@ export default function OnboardingWizard({
               document_type: "post",
               publish_immediately: true,
               site_blog_url_prefix: null,
+              body_field: "body",
+              body_format: "portable_text",
+              image_block_type: "image",
             })
           : pubKind === "payload"
             ? JSON.stringify({
