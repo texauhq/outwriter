@@ -249,6 +249,46 @@ class ReleaseVersionTests(unittest.TestCase):
             )
             self.assertEqual(none_plan["should_release"], "false")
 
+    def test_build_workflow_wires_single_run_auto_release(self) -> None:
+        repo_root = SCRIPTS_DIR.parent
+        workflow_path = repo_root / ".github" / "workflows" / "build.yml"
+        content = workflow_path.read_text(encoding="utf-8")
+
+        # 1. Concurrency serializes main and tag runs without cancelling in-progress releases
+        self.assertIn("concurrency:", content)
+        self.assertIn("github.ref != 'refs/heads/main'", content)
+
+        # 2. workflow_dispatch exposes release_bump choice
+        self.assertIn("release_bump:", content)
+
+        # 3. test job fetches full git history/tags, runs unit tests, and exports plan outputs
+        self.assertIn("fetch-depth: 0", content)
+        self.assertIn("python3 -m unittest scripts/test_release_version.py", content)
+        self.assertIn("scripts/release_version.py plan", content)
+        for key in ("should_release:", "release_version:", "release_tag:", "push_bump_commit:"):
+            self.assertIn(key, content)
+
+        # 4. build-desktop applies release_version BEFORE frontend build and sidecar build
+        build_job_idx = content.index("build-desktop:")
+        publish_job_idx = content.index("publish-release:")
+        build_section = content[build_job_idx:publish_job_idx]
+        apply_idx = build_section.find("scripts/release_version.py apply")
+        vite_idx = build_section.find("pnpm build")
+        sidecar_idx = build_section.find("cargo build --release -p outwriter-cli")
+        self.assertGreater(apply_idx, 0, "build-desktop must apply release_version")
+        self.assertLess(apply_idx, vite_idx, "release_version apply must run before frontend build")
+        self.assertLess(apply_idx, sidecar_idx, "release_version apply must run before CLI sidecar build")
+
+        # 5. publish-release gates on needs.test.outputs.should_release, commits/tags after build-desktop,
+        #    and uses RELEASE_TAG / tag_name instead of relying on GITHUB_REF_NAME == main.
+        publish_section = content[publish_job_idx:]
+        self.assertIn("if: needs.test.outputs.should_release == 'true'", publish_section)
+        self.assertIn("needs: [test, build-desktop]", publish_section)
+        self.assertIn("chore: bump version to", publish_section)
+        self.assertIn('os.environ["RELEASE_TAG"]', publish_section)
+        self.assertNotIn('os.environ.get("GITHUB_REF_NAME"', publish_section)
+        self.assertIn("tag_name: ${{ needs.test.outputs.release_tag }}", publish_section)
+
 
 if __name__ == "__main__":
     unittest.main()
