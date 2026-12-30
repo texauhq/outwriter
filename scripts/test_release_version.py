@@ -289,11 +289,39 @@ class ReleaseVersionTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.sha }}", publish_section)
         self.assertNotIn("ref: main", publish_section)
         self.assertIn('refs/tags/${RELEASE_TAG}', publish_section)
-        self.assertIn("git push --atomic origin HEAD:refs/heads/main", publish_section)
+        self.assertIn('git push origin "refs/tags/${RELEASE_TAG}"', publish_section)
         self.assertIn("chore: bump version to", publish_section)
         self.assertIn('os.environ["RELEASE_TAG"]', publish_section)
         self.assertNotIn('os.environ.get("GITHUB_REF_NAME"', publish_section)
         self.assertIn("tag_name: ${{ needs.test.outputs.release_tag }}", publish_section)
+
+    def test_prebumped_workspace_version_ahead_of_last_tag_does_not_double_bump(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._create_repo_fixture(root)
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.name", "vicky002"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "tvicky002@gmail.com"], cwd=root, check=True)
+            subprocess.run(["git", "config", "commit.gpgsign", "false"], cwd=root, check=True)
+            subprocess.run(["git", "config", "tag.gpgSign", "false"], cwd=root, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-m", "chore: initial 0.1.1"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "tag", "v0.1.1"], cwd=root, check=True)
+
+            # PR bumps workspace files to 0.1.2 alongside feat: commit -> should release 0.1.2, NOT 0.1.3
+            release_version.apply_version_to_repo(root, "0.1.2")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(
+                ["git", "commit", "-m", "feat: add automated release pipeline"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+
+            plan = release_version.plan_from_git(repo_root=root, ref="refs/heads/main", bump_override="auto")
+            self.assertEqual(plan["should_release"], "true")
+            self.assertEqual(plan["release_version"], "0.1.2")
+            self.assertEqual(plan["release_tag"], "v0.1.2")
 
     def test_docs_commit_with_conventional_prose_in_body_does_not_trigger_release(self) -> None:
         docs_with_prose = release_version.compute_bump(

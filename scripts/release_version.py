@@ -289,13 +289,12 @@ def plan_from_git(
 
     tag_info = latest_semver_tag(repo_root)
     ws_version = read_workspace_version(repo_root)
+    ws_parts = parse_semver(ws_version)
     if tag_info is not None:
         last_tag, last_parts = tag_info
-        ws_parts = parse_semver(ws_version)
-        base_version = format_semver(max(last_parts, ws_parts))
         log_range = f"{last_tag}..HEAD"
     else:
-        base_version = ws_version
+        last_parts = ws_parts
         log_range = "HEAD"
 
     raw_log = _git_output(repo_root, ["log", log_range, "--format=%B%x00"])
@@ -307,13 +306,46 @@ def plan_from_git(
         if line.strip()
     ]
 
-    result = compute_bump(
-        commits=commits,
-        current_version=base_version,
-        head_message=head_message,
-        head_tags=head_tags,
-        bump_override=bump_override,
-    )
+    if override in {"patch", "minor", "major"}:
+        base_version = format_semver(max(last_parts, ws_parts))
+        result = compute_bump(
+            commits=commits,
+            current_version=base_version,
+            head_message=head_message,
+            head_tags=head_tags,
+            bump_override=override,
+        )
+    else:
+        result = compute_bump(
+            commits=commits,
+            current_version=format_semver(last_parts),
+            head_message=head_message,
+            head_tags=head_tags,
+            bump_override=override,
+        )
+        if result["should_release"] == "true":
+            auto_parts = parse_semver(result["release_version"])
+            final_ver = format_semver(max(ws_parts, auto_parts))
+            result = {
+                "should_release": "true",
+                "release_version": final_ver,
+                "release_tag": f"v{final_ver}",
+                "reason": result["reason"],
+            }
+        elif (
+            tag_info is not None
+            and ws_parts > last_parts
+            and "[skip release]" not in head_message.lower()
+            and not any(SEMVER_RE.match(t) for t in head_tags)
+        ):
+            final_ver = format_semver(ws_parts)
+            result = {
+                "should_release": "true",
+                "release_version": final_ver,
+                "release_tag": f"v{final_ver}",
+                "reason": f"pre-bumped workspace version {final_ver}",
+            }
+
     push_commit = "true" if result["should_release"] == "true" else "false"
     return {**result, "push_bump_commit": push_commit}
 
