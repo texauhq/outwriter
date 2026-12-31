@@ -23,21 +23,26 @@ use outwriter_engine::keywords::playbooks::{
 };
 use outwriter_engine::knowledge::facts::{IngestSourceInput, IngestSummary, RereadSummary};
 use outwriter_engine::models::{
-    AiCitationQuestion, AiCitationRun, Article, ArticleRevision, Competitor, FactCategory,
-    GscConnection, GscPageMetric, ImagePresetKind, ImprovementTask, Integration,
-    KeywordChatConversation, KeywordChatMessage, KeywordRecord, KnowledgeFact, KnowledgeSource,
-    LinkTarget, MachineSettings, MergeStats, Product, ScheduledKeyword, TargetAudience,
-    TargetLength, WorkspaceBundle, new_uuid_v7, now_utc_iso,
+    AiCitationQuestion, AiCitationRun, Article, ArticleRevision, ArticleStatus, Competitor,
+    ContentCollection, FactCategory, GscConnection, GscPageMetric, ImagePresetKind,
+    ImprovementTask, Integration, KeywordChatConversation, KeywordChatMessage, KeywordRecord,
+    KnowledgeFact, KnowledgeSource, LinkTarget, MachineSettings, MergeStats, Product,
+    ScheduledKeyword, TargetAudience, TargetLength, WorkspaceBundle, new_uuid_v7, now_utc_iso,
 };
 use outwriter_engine::providers::assets::{
     AssetStore, S3AssetStoreConfig, S3CompatibleAssetStore, S3Credentials,
 };
 use outwriter_engine::providers::cli::{LocalSubprocessRunner, ProviderHealth};
 use outwriter_engine::providers::images::CoverImageRequest;
-use outwriter_engine::publishers::{PublishMode, PublishReceipt};
+use outwriter_engine::publishers::{CmsSchemaCheckReport, PublishMode, PublishReceipt};
+use outwriter_engine::scalable::{
+    QuickAddScalablePagesRequest, QuickAddScalablePagesResult, ScalableHubConfig,
+    ScalablePagesOverview,
+};
 use outwriter_engine::scheduler::TickSummary;
 use outwriter_engine::visuals::{
-    BrandDesignTokens, CoverStyle, DesignSystemSyncResult, sync_product_design_md,
+    BrandDesignTokens, CoverStyle, DesignSystemSyncResult, load_product_brand_logo,
+    sync_product_design_md, validate_svg_logo_bytes,
 };
 use serde::{Deserialize, Serialize};
 use outwriter_engine::sqlx::{self, Row};
@@ -1105,6 +1110,9 @@ impl DesktopController {
         let product_design_tokens = BrandDesignTokens::from_product(&product);
         let product_design_md =
             (!product.design_md.trim().is_empty()).then(|| product.design_md.clone());
+        let is_dark_cover = matches!(cover_style, CoverStyle::Signature | CoverStyle::Blueprint);
+        let brand_logo =
+            load_product_brand_logo(&self.data_dir.join("assets"), &product, is_dark_cover);
 
         let visual = self
             .engine
@@ -1119,6 +1127,7 @@ impl DesktopController {
                 artwork_svg_override,
                 design_md: product_design_md,
                 design_tokens: product_design_tokens,
+                logo: brand_logo,
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -1168,12 +1177,219 @@ impl DesktopController {
         article_id: &str,
         integration_id: Option<&str>,
         mode: Option<&str>,
+        force: Option<bool>,
     ) -> Result<PublishReceipt, String> {
         let parsed_mode = PublishMode::from_str(mode.unwrap_or("create").trim())
             .map_err(|e| e.to_string())?;
         self.engine
             .publishers()
-            .publish_article(article_id, integration_id, parsed_mode)
+            .publish_article_with_options(
+                article_id,
+                integration_id,
+                parsed_mode,
+                force.unwrap_or(false),
+            )
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn reaudit_article_facts(&self, article_id: &str) -> Result<Article, String> {
+        self.engine
+            .articles()
+            .reaudit_article_facts(article_id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn transition_article_status(
+        &self,
+        article_id: &str,
+        status: &str,
+    ) -> Result<Article, String> {
+        let parsed = ArticleStatus::from_str(status.trim()).map_err(|e| e.to_string())?;
+        self.engine
+            .articles()
+            .transition_article_status(article_id, parsed)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn set_keyword_human_review_hold(
+        &self,
+        scheduled_id: &str,
+        hold: bool,
+    ) -> Result<ScheduledKeyword, String> {
+        self.engine
+            .keyword_chat()
+            .set_scheduled_keyword_human_review_hold(scheduled_id, hold)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn upload_product_logo(
+        &self,
+        product_id: &str,
+        variant: &str,
+        filename: &str,
+        data_base64: &str,
+    ) -> Result<Product, String> {
+        let norm_variant = match variant.trim().to_ascii_lowercase().as_str() {
+            "light" => "light",
+            "dark" => "dark",
+            other => return Err(format!("invalid logo variant: {other}")),
+        };
+        let ext = PathBuf::from(filename.trim())
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .ok_or_else(|| "logo filename must include an extension (.svg, .png, .webp)".to_string())?;
+        if !matches!(ext.as_str(), "svg" | "png" | "webp") {
+            return Err(format!("unsupported logo format `.{ext}` (allowed: .svg, .png, .webp)"));
+        }
+
+        let clean_b64 = data_base64
+            .trim()
+            .split_once(";base64,")
+            .map(|(_, data)| data)
+            .unwrap_or(data_base64.trim());
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(clean_b64)
+            .map_err(|e| format!("invalid base64 logo payload: {e}"))?;
+        if bytes.is_empty() {
+            return Err("logo file cannot be empty".to_string());
+        }
+        if bytes.len() > 2 * 1024 * 1024 {
+            return Err("logo file exceeds 2 MB limit".to_string());
+        }
+
+        if ext == "svg" {
+            validate_svg_logo_bytes(&bytes).map_err(|e| e.to_string())?;
+        }
+
+        let mut product = self
+            .engine
+            .products()
+            .get(product_id)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let logos_dir = self.data_dir.join("assets").join("logos");
+        tokio::fs::create_dir_all(&logos_dir)
+            .await
+            .map_err(|e| format!("failed creating logos directory: {e}"))?;
+        let dest_name = format!("{}-{}.{}", product.id, norm_variant, ext);
+        let dest_path = logos_dir.join(&dest_name);
+        tokio::fs::write(&dest_path, &bytes)
+            .await
+            .map_err(|e| format!("failed saving logo file: {e}"))?;
+
+        let rel_ref = format!("./assets/logos/{dest_name}");
+        if norm_variant == "light" {
+            product.logo_light_path = Some(rel_ref);
+        } else {
+            product.logo_dark_path = Some(rel_ref);
+        }
+        product.updated_at = now_utc_iso();
+        self.engine
+            .products()
+            .update(&product)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn delete_product_logo(
+        &self,
+        product_id: &str,
+        variant: &str,
+    ) -> Result<Product, String> {
+        let norm_variant = match variant.trim().to_ascii_lowercase().as_str() {
+            "light" => "light",
+            "dark" => "dark",
+            other => return Err(format!("invalid logo variant: {other}")),
+        };
+        let mut product = self
+            .engine
+            .products()
+            .get(product_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let existing_ref = if norm_variant == "light" {
+            product.logo_light_path.take()
+        } else {
+            product.logo_dark_path.take()
+        };
+        if let Some(rel) = existing_ref
+            && let Some(file_name) = PathBuf::from(&rel).file_name().and_then(|n| n.to_str())
+        {
+            let _ = tokio::fs::remove_file(self.data_dir.join("assets").join("logos").join(file_name)).await;
+        }
+        product.updated_at = now_utc_iso();
+        self.engine
+            .products()
+            .update(&product)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn get_scalable_pages_overview(
+        &self,
+        product_id: &str,
+    ) -> Result<ScalablePagesOverview, String> {
+        self.engine
+            .scalable()
+            .get_overview(product_id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn update_scalable_hub_config(
+        &self,
+        product_id: &str,
+        hub_id: &str,
+        config: ScalableHubConfig,
+    ) -> Result<Product, String> {
+        let parsed = ContentCollection::from_str(hub_id).map_err(|e| e.to_string())?;
+        self.engine
+            .scalable()
+            .update_hub_config(product_id, parsed, config)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn quick_add_scalable_pages(
+        &self,
+        req: QuickAddScalablePagesRequest,
+    ) -> Result<QuickAddScalablePagesResult, String> {
+        self.engine
+            .scalable()
+            .quick_add_pages(&req)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn verify_cms_schema(
+        &self,
+        product_id: &str,
+        hub_id: &str,
+        integration_id: Option<&str>,
+        cms_collection_override: Option<&str>,
+    ) -> Result<CmsSchemaCheckReport, String> {
+        let parsed = ContentCollection::from_str(hub_id).map_err(|e| e.to_string())?;
+        self.engine
+            .publishers()
+            .verify_hub_schema(product_id, parsed, integration_id, cms_collection_override)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn create_manual_improvement_task(
+        &self,
+        product_id: &str,
+        page_url: &str,
+    ) -> Result<ImprovementTask, String> {
+        self.engine
+            .improvements()
+            .create_manual_improvement_task(product_id, page_url)
             .await
             .map_err(|e| e.to_string())
     }
@@ -1213,6 +1429,8 @@ impl DesktopController {
 
         let resolved_candidate = if candidate_raw.is_absolute() {
             candidate_raw.clone()
+        } else if trimmed.contains("logos/") || trimmed.contains("logos\\") {
+            assets_dir.join("logos").join(file_name)
         } else {
             assets_dir.join(file_name)
         };
@@ -1235,6 +1453,7 @@ impl DesktopController {
             Some("webp") => "image/webp",
             Some("png") => "image/png",
             Some("jpg" | "jpeg") => "image/jpeg",
+            Some("svg") => "image/svg+xml",
             _ => return Err("unsupported local asset image extension".to_string()),
         };
 
@@ -2123,10 +2342,132 @@ pub async fn publish_article(
     article_id: String,
     integration_id: Option<String>,
     mode: Option<String>,
+    force: Option<bool>,
 ) -> Result<PublishReceipt, String> {
     state
         .controller()
-        .publish_article(&article_id, integration_id.as_deref(), mode.as_deref())
+        .publish_article(&article_id, integration_id.as_deref(), mode.as_deref(), force)
+        .await
+}
+
+#[tauri::command]
+pub async fn reaudit_article_facts(
+    state: State<'_, AppState>,
+    article_id: String,
+) -> Result<Article, String> {
+    state.controller().reaudit_article_facts(&article_id).await
+}
+
+#[tauri::command]
+pub async fn transition_article_status(
+    state: State<'_, AppState>,
+    article_id: String,
+    status: String,
+) -> Result<Article, String> {
+    state
+        .controller()
+        .transition_article_status(&article_id, &status)
+        .await
+}
+
+#[tauri::command]
+pub async fn upload_product_logo(
+    state: State<'_, AppState>,
+    product_id: String,
+    variant: String,
+    filename: String,
+    data_base64: String,
+) -> Result<Product, String> {
+    state
+        .controller()
+        .upload_product_logo(&product_id, &variant, &filename, &data_base64)
+        .await
+}
+
+#[tauri::command]
+pub async fn delete_product_logo(
+    state: State<'_, AppState>,
+    product_id: String,
+    variant: String,
+) -> Result<Product, String> {
+    state
+        .controller()
+        .delete_product_logo(&product_id, &variant)
+        .await
+}
+
+#[tauri::command]
+pub async fn set_keyword_human_review_hold(
+    state: State<'_, AppState>,
+    scheduled_id: String,
+    hold: bool,
+) -> Result<ScheduledKeyword, String> {
+    state
+        .controller()
+        .set_keyword_human_review_hold(&scheduled_id, hold)
+        .await
+}
+
+#[tauri::command]
+pub async fn get_scalable_pages_overview(
+    state: State<'_, AppState>,
+    product_id: String,
+) -> Result<ScalablePagesOverview, String> {
+    state
+        .controller()
+        .get_scalable_pages_overview(&product_id)
+        .await
+}
+
+#[tauri::command]
+pub async fn update_scalable_hub_config(
+    state: State<'_, AppState>,
+    product_id: String,
+    hub_id: String,
+    config: ScalableHubConfig,
+) -> Result<Product, String> {
+    state
+        .controller()
+        .update_scalable_hub_config(&product_id, &hub_id, config)
+        .await
+}
+
+#[tauri::command]
+pub async fn quick_add_scalable_pages(
+    state: State<'_, AppState>,
+    req: QuickAddScalablePagesRequest,
+) -> Result<QuickAddScalablePagesResult, String> {
+    state.controller().quick_add_scalable_pages(req).await
+}
+
+#[tauri::command]
+pub async fn verify_cms_schema(
+    state: State<'_, AppState>,
+    product_id: String,
+    hub_id: String,
+    integration_id: Option<String>,
+    cms_collection_override: Option<String>,
+) -> Result<CmsSchemaCheckReport, String> {
+    state
+        .controller()
+        .verify_cms_schema(
+            &product_id,
+            &hub_id,
+            integration_id.as_deref(),
+            cms_collection_override.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn create_manual_improvement_task(
+    state: State<'_, AppState>,
+    product_id: String,
+    page_url: String,
+) -> Result<ImprovementTask, String> {
+    state
+        .controller()
+        .create_manual_improvement_task(&product_id, &page_url)
         .await
 }
 
@@ -2885,7 +3226,7 @@ mod tests {
             .unwrap_err();
         assert!(non_webhook_err.contains("outrank_webhook"));
         let publish_receipt = controller
-            .publish_article(&regen.id, Some(&integration.id), Some("create"))
+            .publish_article(&regen.id, Some(&integration.id), Some("create"), None)
             .await
             .unwrap();
         assert!(!publish_receipt.local_paths.is_empty());
@@ -3237,6 +3578,7 @@ mod tests {
                     brand_color: req.brand_color.clone(),
                     brand_name: req.brand_name.clone(),
                     artwork_svg: req.artwork_svg_override.clone(),
+                    logo: req.logo.clone(),
                 })
             }
         }

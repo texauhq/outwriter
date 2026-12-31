@@ -102,6 +102,27 @@ pub struct CoverSpec {
     pub logo: Option<BrandLogoAsset>,
 }
 
+pub fn validate_svg_logo_bytes(bytes: &[u8]) -> Result<(), EngineError> {
+    let raw_svg = std::str::from_utf8(bytes)
+        .map_err(|e| EngineError::Validation(format!("SVG logo must be valid UTF-8: {e}")))?;
+    let sanitized = sanitize_artwork_svg(raw_svg)?;
+    if sanitized.inner_xml.trim().is_empty() {
+        return Err(EngineError::Validation(
+            "SVG logo contains no drawable vector shapes".to_string(),
+        ));
+    }
+    let wrapped = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{} {} {} {}">{}</svg>"#,
+        sanitized.view_box[0],
+        sanitized.view_box[1],
+        sanitized.view_box[2],
+        sanitized.view_box[3],
+        sanitized.inner_xml
+    );
+    let _ = render_svg_to_dynamic_image(&wrapped, 1.0)?;
+    Ok(())
+}
+
 pub fn load_product_brand_logo(
     assets_dir: &Path,
     product: &Product,

@@ -557,7 +557,8 @@ pub async fn open_engine(data_dir: &Path, db_path: &Path) -> Result<OutWriterEng
 
     Ok(OutWriterEngine::new(pool, vault)
         .with_default_cli_runner(Arc::new(runner))
-        .with_default_asset_store(Arc::new(default_assets)))
+        .with_default_asset_store(Arc::new(default_assets))
+        .with_assets_dir(data_dir.join("assets")))
 }
 
 fn format_output<T: Serialize>(

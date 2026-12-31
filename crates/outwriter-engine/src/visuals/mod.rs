@@ -15,7 +15,7 @@ use crate::EngineError;
 pub use covers::{
     BrandLogoAsset, CoverSpec, CoverStyle, LogoFormat, compose_cover_svg,
     compose_cover_svg_with_tokens, load_product_brand_logo, rasterize_logo_to_dynamic_image,
-    render_cover_png_and_webp, render_cover_png_and_webp_with_tokens,
+    render_cover_png_and_webp, render_cover_png_and_webp_with_tokens, validate_svg_logo_bytes,
 };
 pub use design_system::{
     BrandDesignTokens, DesignSystemSyncResult, ExtractedWebDesignSignals,
