@@ -586,24 +586,26 @@ impl PublisherService {
             .ok_or_else(|| EngineError::NotFound(format!("article not found: {article_id}")))?;
         let article = row_to_article(&row)?;
 
+        let fact_audit = parse_stored_fact_audit_fail_closed(&article.fact_audit_json);
+        let stored_slop = parse_stored_slop_lint_fail_closed(&article.slop_lint_json);
+        let live_slop = lint_slop(
+            &article.title,
+            &article.meta_description,
+            &article.content_markdown,
+        );
+        let is_force_override = force && (!fact_audit.passed || !stored_slop.passed || !live_slop.passed);
+
         if !force {
-            let fact_audit = parse_stored_fact_audit_fail_closed(&article.fact_audit_json);
             if !fact_audit.passed {
                 return Err(EngineError::Validation(
                     "cannot publish article: Business Knowledge fact audit failed or is malformed (resolve violations or pass --force)".to_string(),
                 ));
             }
-            let stored_slop = parse_stored_slop_lint_fail_closed(&article.slop_lint_json);
             if !stored_slop.passed {
                 return Err(EngineError::Validation(
                     "cannot publish article: no-ai-slop linter report failed or is malformed (resolve violations or pass --force)".to_string(),
                 ));
             }
-            let live_slop = lint_slop(
-                &article.title,
-                &article.meta_description,
-                &article.content_markdown,
-            );
             if !live_slop.passed {
                 return Err(EngineError::Validation(
                     "cannot publish article: active no-ai-slop violations detected in content (resolve violations or pass --force)".to_string(),
@@ -642,11 +644,17 @@ impl PublisherService {
                 if mode == PublishMode::Update {
                     sqlx::query(
                         "UPDATE articles
-                         SET status = ?, published_at = COALESCE(published_at, ?), publish_error = NULL, updated_at = ?
+                         SET status = ?, published_at = COALESCE(published_at, ?), publish_error = NULL,
+                             force_published = CASE WHEN ? != 0 THEN 1 ELSE force_published END,
+                             force_published_at = CASE WHEN ? != 0 THEN ? ELSE force_published_at END,
+                             updated_at = ?
                          WHERE id = ?",
                     )
                     .bind(ArticleStatus::Published.as_str())
                     .bind(&receipt.delivered_at)
+                    .bind(i64::from(is_force_override))
+                    .bind(i64::from(is_force_override))
+                    .bind(&now)
                     .bind(&now)
                     .bind(&article.id)
                     .execute(&self.pool)
@@ -654,13 +662,47 @@ impl PublisherService {
                 } else {
                     sqlx::query(
                         "UPDATE articles
-                         SET status = ?, published_at = ?, publish_error = NULL, updated_at = ?
+                         SET status = ?, published_at = ?, publish_error = NULL,
+                             force_published = CASE WHEN ? != 0 THEN 1 ELSE force_published END,
+                             force_published_at = CASE WHEN ? != 0 THEN ? ELSE force_published_at END,
+                             updated_at = ?
                          WHERE id = ?",
                     )
                     .bind(ArticleStatus::Published.as_str())
                     .bind(&receipt.delivered_at)
+                    .bind(i64::from(is_force_override))
+                    .bind(i64::from(is_force_override))
+                    .bind(&now)
                     .bind(&now)
                     .bind(&article.id)
+                    .execute(&self.pool)
+                    .await?;
+                }
+                if is_force_override {
+                    let (max_rev,): (i64,) = sqlx::query_as(
+                        "SELECT COALESCE(MAX(revision_number), 0) FROM article_revisions WHERE article_id = ?",
+                    )
+                    .bind(&article.id)
+                    .fetch_one(&self.pool)
+                    .await?;
+                    sqlx::query(
+                        "INSERT INTO article_revisions (
+                            id, article_id, product_id, revision_number, reason,
+                            title, meta_description, content_markdown, seo_score,
+                            fact_audit_json, slop_lint_json, created_at
+                         ) VALUES (?, ?, ?, ?, 'force_published', ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(new_uuid_v7())
+                    .bind(&article.id)
+                    .bind(&article.product_id)
+                    .bind(max_rev + 1)
+                    .bind(&article.title)
+                    .bind(&article.meta_description)
+                    .bind(&article.content_markdown)
+                    .bind(article.seo_score)
+                    .bind(&article.fact_audit_json)
+                    .bind(&article.slop_lint_json)
+                    .bind(&now)
                     .execute(&self.pool)
                     .await?;
                 }
@@ -1325,6 +1367,13 @@ mod tests {
             .publish_article_with_options(&slop_failed.id, Some(&md_int.id), PublishMode::Create, true)
             .await
             .unwrap();
+
+        let forced_slop = engine.articles().get_article(&slop_failed.id).await.unwrap();
+        assert_eq!(forced_slop.status, ArticleStatus::Published);
+        assert!(forced_slop.force_published);
+        assert!(forced_slop.force_published_at.is_some());
+        let forced_revs = engine.articles().list_revisions(&slop_failed.id).await.unwrap();
+        assert!(forced_revs.iter().any(|r| r.reason == "force_published"));
 
         // 4. `PublishMode::Update` preserves original `published_at` timestamp
         let mut clean_art = sample_article(&product.id);

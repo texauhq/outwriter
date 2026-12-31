@@ -860,6 +860,124 @@ impl ArticlePipeline {
         rows.iter().map(row_to_article_revision).collect()
     }
 
+    pub async fn reaudit_article_facts(&self, article_id: &str) -> Result<Article, EngineError> {
+        let existing = self.get_article(article_id).await?;
+        let product = ProductRepo::new(self.pool.clone())
+            .get(&existing.product_id)
+            .await?;
+        let facts = KnowledgeService::new(self.pool.clone(), self.cli_runner.clone())
+            .list_facts(&product.id, None, true)
+            .await?;
+
+        let draft = DraftPayload {
+            title: existing.title.clone(),
+            slug: existing.slug.clone(),
+            meta_description: existing.meta_description.clone(),
+            body_markdown: existing.content_markdown.clone(),
+            ..Default::default()
+        };
+
+        let audit_resp = self
+            .cli_runner
+            .run(CliRequest {
+                role: StageRole::FactAuditor,
+                prompt: build_fact_audit_prompt(&product, &draft, &facts),
+                allow_web_search: false,
+                timeout: Duration::from_secs(STANDARD_STAGE_TIMEOUT_SECS),
+            })
+            .await?;
+        let fact_audit = parse_fact_audit_json(&audit_resp.text)?;
+        let slop_report = lint_slop(
+            &existing.title,
+            &existing.meta_description,
+            &existing.content_markdown,
+        );
+
+        let target_status = if fact_audit.passed && slop_report.passed {
+            match existing.status {
+                ArticleStatus::Draft | ArticleStatus::HumanReview => ArticleStatus::Ready,
+                other => other,
+            }
+        } else {
+            ArticleStatus::HumanReview
+        };
+
+        let updated = self
+            .save_article_edits(
+                article_id,
+                SaveArticleEditsInput {
+                    status: Some(target_status),
+                    fact_audit: Some(fact_audit),
+                    reason: "manual_fact_reaudit".to_string(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+
+        if updated.status == ArticleStatus::Ready
+            && let Some(ref sk_id) = updated.scheduled_keyword_id
+        {
+            let now = now_utc_iso();
+            let _ = sqlx::query(
+                "UPDATE scheduled_keywords SET hold_for_human_review = 0, updated_at = ? WHERE id = ?",
+            )
+            .bind(&now)
+            .bind(sk_id)
+            .execute(&self.pool)
+            .await;
+        }
+
+        Ok(updated)
+    }
+
+    pub async fn transition_article_status(
+        &self,
+        article_id: &str,
+        target: ArticleStatus,
+    ) -> Result<Article, EngineError> {
+        let existing = self.get_article(article_id).await?;
+        if target == ArticleStatus::Ready {
+            let fact_audit = parse_stored_fact_audit_fail_closed(&existing.fact_audit_json);
+            if !fact_audit.passed {
+                return Err(EngineError::Validation(
+                    "cannot mark article Ready: resolve Business Knowledge fact-audit violations or use Force Push".to_string(),
+                ));
+            }
+            let slop_report = lint_slop(
+                &existing.title,
+                &existing.meta_description,
+                &existing.content_markdown,
+            );
+            if !slop_report.passed {
+                return Err(EngineError::Validation(
+                    "cannot mark article Ready: resolve no-ai-slop violations before marking ready".to_string(),
+                ));
+            }
+        }
+
+        let now = now_utc_iso();
+        sqlx::query("UPDATE articles SET status = ?, updated_at = ? WHERE id = ?")
+            .bind(target.as_str())
+            .bind(&now)
+            .bind(article_id)
+            .execute(&self.pool)
+            .await?;
+
+        if target == ArticleStatus::Ready
+            && let Some(ref sk_id) = existing.scheduled_keyword_id
+        {
+            let _ = sqlx::query(
+                "UPDATE scheduled_keywords SET hold_for_human_review = 0, updated_at = ? WHERE id = ?",
+            )
+            .bind(&now)
+            .bind(sk_id)
+            .execute(&self.pool)
+            .await;
+        }
+
+        self.get_article(article_id).await
+    }
+
     pub async fn get_scheduled_keyword(
         &self,
         scheduled_id: &str,
@@ -1065,7 +1183,7 @@ impl ArticlePipeline {
         let status = if requested_status == ArticleStatus::Ready
             && (!effective_fact_audit.passed || !slop_report.passed)
         {
-            ArticleStatus::Draft
+            ArticleStatus::HumanReview
         } else {
             requested_status
         };
@@ -1630,11 +1748,12 @@ impl ArticlePipeline {
             .flatten();
         let content_html = compile_article_html(&final_markdown, yt_id);
 
-        let article_status = if fact_audit.passed && slop_lint.passed {
-            ArticleStatus::Ready
-        } else {
-            ArticleStatus::Draft
-        };
+        let article_status =
+            if scheduled.hold_for_human_review || !fact_audit.passed || !slop_lint.passed {
+                ArticleStatus::HumanReview
+            } else {
+                ArticleStatus::Ready
+            };
 
         let article_id = new_uuid_v7();
         let now = now_utc_iso();
@@ -1656,8 +1775,10 @@ impl ArticlePipeline {
                 id, product_id, scheduled_keyword_id, keyword, title, slug, meta_description,
                 content_markdown, content_html, image_url, image_local_path, image_alt,
                 tags_json, seo_score, seo_breakdown_json, fact_audit_json, slop_lint_json,
-                word_count, status, published_at, publish_error, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)",
+                word_count, status, published_at, publish_error,
+                force_published, force_published_at, content_collection, target_path_prefix,
+                created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, NULL, ?, ?, ?, ?)",
         )
         .bind(&article_id)
         .bind(&product.id)
@@ -1678,6 +1799,8 @@ impl ArticlePipeline {
         .bind(&slop_lint_json)
         .bind(word_count)
         .bind(article_status.as_str())
+        .bind(scheduled.content_collection.as_str())
+        .bind(&scheduled.target_path_prefix)
         .bind(&now)
         .bind(&now)
         .execute(&mut *tx)
@@ -2327,7 +2450,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(scripted_cli.recorded_calls().len(), 7);
-        assert_eq!(article.status, ArticleStatus::Draft);
+        assert_eq!(article.status, ArticleStatus::HumanReview);
         let local_cover_path = article
             .image_local_path
             .as_deref()
@@ -2469,7 +2592,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             sloppy_edit.status,
-            ArticleStatus::Draft,
+            ArticleStatus::HumanReview,
             "articles with slop violations must never be saved as Ready"
         );
 
@@ -2499,8 +2622,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             fact_violating_edit.status,
-            ArticleStatus::Draft,
-            "articles with unresolved fact violations must downgrade Ready to Draft"
+            ArticleStatus::HumanReview,
+            "articles with unresolved fact violations must downgrade Ready to HumanReview"
         );
         let stored_audit: FactAuditReport =
             serde_json::from_str(&fact_violating_edit.fact_audit_json).unwrap();
@@ -2522,7 +2645,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(still_blocked.status, ArticleStatus::Draft);
+        assert_eq!(still_blocked.status, ArticleStatus::HumanReview);
 
         // 4. Clearing fact violations with clean prose allows promoting back to Ready
         let promoted = engine
@@ -2563,8 +2686,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             malformed_saved.status,
-            ArticleStatus::Draft,
-            "malformed stored fact_audit_json must fail closed to Draft"
+            ArticleStatus::HumanReview,
+            "malformed stored fact_audit_json must fail closed to HumanReview"
         );
         let parsed_after_malformed: FactAuditReport =
             serde_json::from_str(&malformed_saved.fact_audit_json).unwrap();
@@ -2634,5 +2757,96 @@ mod tests {
             "product.video_enabled == false must suppress LLM youtube_video_id embed in Stage 5: {}",
             article.content_html
         );
+    }
+
+    #[tokio::test]
+    async fn reaudit_article_facts_reruns_stage4_and_promotes_human_review_to_ready_when_clean() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pool = init_pool(&tmp.path().join("reaudit.db")).await.unwrap();
+        let vault = Vault::new_file(tmp.path().join("secrets.vault"), b"test-master-key");
+
+        let mut product = Product::new_default("AcmeAPI", "https://acmeapi.example");
+        product.infographics_enabled = false;
+        let base_engine = OutWriterEngine::new(pool.clone(), vault);
+        let product = base_engine.products().create(&product).await.unwrap();
+
+        let mut sched = ScheduleKeywordInput::new("contact enrichment api", "2027-01-16");
+        sched.target_length = TargetLength::Short;
+        let batch = base_engine
+            .keyword_chat()
+            .schedule_keywords(&product.id, &[sched])
+            .await
+            .unwrap();
+        let scheduled = &batch.scheduled[0];
+
+        let bad_draft = build_weak_fact_violating_draft_json();
+        let failing_audit = serde_json::json!({
+            "passed": false,
+            "violations": [{
+                "quote": "$0.05 per credit",
+                "violated_fact_id": null,
+                "explanation": "Unverified dollar price.",
+                "fix": "Remove unverified dollar price."
+            }]
+        })
+        .to_string();
+        let clean_audit = serde_json::json!({ "passed": true, "violations": [] }).to_string();
+
+        let scripted_cli = Arc::new(ScriptedPipelineCli::new(vec![
+            (StageRole::SerpResearch, Ok("SERP brief".into())),
+            (StageRole::ArticleDraft, Ok("## Outline".into())),
+            (StageRole::ArticleDraft, Ok(bad_draft.clone())),
+            (StageRole::SlopEditor, Ok(bad_draft.clone())),
+            (StageRole::FactAuditor, Ok(failing_audit)),
+            (StageRole::ArticleDraft, Ok(bad_draft)),
+            (StageRole::FactAuditor, Ok(serde_json::json!({
+                "passed": false,
+                "violations": [{ "quote": "$0.05", "violated_fact_id": null, "explanation": "still wrong", "fix": "fix" }]
+            }).to_string())),
+            // Explicit manual reaudit call
+            (StageRole::FactAuditor, Ok(clean_audit)),
+        ]));
+
+        let engine = base_engine.with_cli_runner(scripted_cli);
+        let blocked = engine
+            .articles()
+            .generate_for_scheduled(&scheduled.id, None)
+            .await
+            .unwrap();
+        assert_eq!(blocked.status, ArticleStatus::HumanReview);
+
+        // Transition to Ready without reaudit must fail
+        assert!(
+            engine
+                .articles()
+                .transition_article_status(&blocked.id, ArticleStatus::Ready)
+                .await
+                .is_err()
+        );
+
+        // Edit body cleanly and run reaudit_article_facts -> promotes to Ready
+        let clean_body = build_strong_clean_draft_json();
+        let parsed_clean: DraftPayload = serde_json::from_str(&clean_body).unwrap();
+        engine
+            .articles()
+            .save_article_edits(
+                &blocked.id,
+                SaveArticleEditsInput {
+                    content_markdown: Some(parsed_clean.body_markdown),
+                    reason: "fixed_facts".to_string(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let reaudited = engine
+            .articles()
+            .reaudit_article_facts(&blocked.id)
+            .await
+            .unwrap();
+        assert_eq!(reaudited.status, ArticleStatus::Ready);
+        let audit_after = parse_stored_fact_audit_fail_closed(&reaudited.fact_audit_json);
+        assert!(audit_after.passed);
     }
 }

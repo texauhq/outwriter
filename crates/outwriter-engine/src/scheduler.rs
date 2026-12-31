@@ -33,6 +33,8 @@ pub struct TickSummary {
     pub published_article_ids: Vec<String>,
     pub already_live_keyword_ids: Vec<String>,
     pub processed_improvement_ids: Vec<String>,
+    #[serde(default)]
+    pub blocked_article_ids: Vec<String>,
     pub errors: Vec<String>,
 }
 
@@ -356,6 +358,14 @@ impl SchedulerService {
                 Ok(art) => {
                     summary.articles_generated += 1;
                     summary.generated_article_ids.push(art.id.clone());
+                    if art.status == ArticleStatus::HumanReview
+                        && !crate::articles::pipeline::parse_stored_fact_audit_fail_closed(
+                            &art.fact_audit_json,
+                        )
+                        .passed
+                    {
+                        summary.blocked_article_ids.push(art.id.clone());
+                    }
                     art
                 }
                 Err(err) => {
@@ -380,8 +390,9 @@ impl SchedulerService {
                 }
             };
 
-            // 3. Post-generation live-slug preflight & `auto_publish` (only when `Ready` and default integration exists)
+            // 3. Post-generation live-slug preflight & `auto_publish` (only when `Ready`, not held for human review, and default integration exists)
             if product.auto_publish_enabled
+                && !scheduled.hold_for_human_review
                 && article.status == ArticleStatus::Ready
                 && let Some(default_integration) =
                     publishers.get_default_integration(&product.id).await?
@@ -1440,5 +1451,140 @@ mod tests {
                 .unwrap_or_default()
                 .contains("simulated pre-stage-1 job_runs insert failure")
         );
+    }
+
+    #[tokio::test]
+    async fn held_keyword_generates_into_human_review_and_skips_auto_publish_while_blocking_records_blocked_id() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let pool = init_pool(&dir.path().join("hold_sched.db")).await.unwrap();
+        let vault = Vault::new_file(dir.path().join("secrets.vault"), b"test-master-key");
+        let base_engine =
+            OutWriterEngine::new(pool.clone(), vault).with_cli_runner(Arc::new(SchedulerMockCli::new()));
+        let mut product = Product::new_default("AcmeAPI", &server.uri());
+        product.auto_publish_enabled = true;
+        product.infographics_enabled = false;
+        let product = base_engine.products().create(&product).await.unwrap();
+        seed_product_links_and_facts(&base_engine, &product.id).await;
+
+        let out_dir = dir.path().join("md_out");
+        let integration = Integration {
+            id: new_uuid_v7(),
+            product_id: product.id.clone(),
+            name: "Local MD".into(),
+            kind: IntegrationKind::LocalMarkdown,
+            config_json: serde_json::json!({
+                "output_dir": out_dir.to_string_lossy(),
+                "frontmatter_format": "yaml",
+                "copy_assets": false
+            })
+            .to_string(),
+            secret_ref: None,
+            handles_updates: true,
+            is_default: true,
+            created_at: now_utc_iso(),
+            updated_at: now_utc_iso(),
+        };
+        base_engine
+            .publishers()
+            .upsert_integration(&integration, None)
+            .await
+            .unwrap();
+
+        base_engine
+            .products()
+            .update_machine_settings(&crate::models::MachineSettings {
+                singleton_id: 1,
+                scheduler_enabled: true,
+                max_concurrent_clis: 2,
+                cli_paths_json: "{}".into(),
+                model_config_json: "{}".into(),
+                vault_mode: crate::models::VaultMode::EncryptedFile,
+            })
+            .await
+            .unwrap();
+
+        let batch = base_engine
+            .keyword_chat()
+            .schedule_keywords(
+                &product.id,
+                &[ScheduleKeywordInput::new("held enrichment guide", "2026-12-28")],
+            )
+            .await
+            .unwrap();
+        let sched = base_engine
+            .keyword_chat()
+            .set_scheduled_keyword_human_review_hold(&batch.scheduled[0].id, true)
+            .await
+            .unwrap();
+        assert!(sched.hold_for_human_review);
+
+        let tick_time = Utc.with_ymd_and_hms(2026, 12, 28, 9, 0, 0).unwrap();
+        let summary = base_engine.scheduler().tick(tick_time).await.unwrap();
+        assert_eq!(summary.articles_generated, 1);
+        assert_eq!(summary.articles_published, 0, "held keyword must NOT auto-publish");
+
+        let art = base_engine
+            .articles()
+            .get_article(&summary.generated_article_ids[0])
+            .await
+            .unwrap();
+        assert_eq!(art.status, ArticleStatus::HumanReview);
+
+        // Now test blocked_article_ids when FactAuditor fails
+        struct BlockedFactCli {
+            inner: SchedulerMockCli,
+        }
+        #[async_trait::async_trait]
+        impl crate::providers::cli::CliRunner for BlockedFactCli {
+            async fn run(
+                &self,
+                req: crate::providers::cli::CliRequest,
+            ) -> Result<crate::providers::cli::CliResponse, EngineError> {
+                if req.role == crate::providers::cli::StageRole::FactAuditor {
+                    return Ok(crate::providers::cli::CliResponse {
+                        provider: crate::providers::cli::CliKind::Claude,
+                        text: r#"{"passed":false,"violations":[{"quote":"unverified","violated_fact_id":null,"explanation":"bad","fix":"fix"}]}"#.into(),
+                        duration_ms: 5,
+                    });
+                }
+                self.inner.run(req).await
+            }
+            async fn stream(
+                &self,
+                req: crate::providers::cli::CliRequest,
+                _tx: tokio::sync::mpsc::Sender<crate::providers::cli::CliStreamEvent>,
+            ) -> Result<crate::providers::cli::CliResponse, EngineError> {
+                self.run(req).await
+            }
+        }
+        let blocked_engine = base_engine.with_cli_runner(Arc::new(BlockedFactCli {
+            inner: SchedulerMockCli::new(),
+        }));
+        let batch2 = blocked_engine
+            .keyword_chat()
+            .schedule_keywords(
+                &product.id,
+                &[ScheduleKeywordInput::new("blocked enrichment guide", "2026-12-29")],
+            )
+            .await
+            .unwrap();
+        let tick2 = Utc.with_ymd_and_hms(2026, 12, 29, 9, 0, 0).unwrap();
+        let summary2 = blocked_engine.scheduler().tick(tick2).await.unwrap();
+        assert_eq!(summary2.articles_generated, 1);
+        assert_eq!(summary2.articles_published, 0);
+        assert_eq!(summary2.blocked_article_ids.len(), 1);
+        assert_eq!(summary2.blocked_article_ids[0], summary2.generated_article_ids[0]);
+        let sched2 = blocked_engine
+            .articles()
+            .get_scheduled_keyword(&batch2.scheduled[0].id)
+            .await
+            .unwrap();
+        assert_eq!(sched2.status, ScheduledKeywordStatus::Completed);
     }
 }
