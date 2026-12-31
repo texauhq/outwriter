@@ -1,6 +1,7 @@
 pub mod markdown;
 pub mod payload;
 pub mod sanity;
+pub mod schema_check;
 pub mod webhook;
 pub mod wordpress;
 
@@ -27,6 +28,9 @@ use crate::secrets::Vault;
 pub use markdown::{LocalMarkdownConfig, LocalMarkdownPublisher};
 pub use payload::{PayloadConfig, PayloadPublisher};
 pub use sanity::{SanityConfig, SanityPublisher};
+pub use schema_check::{
+    CmsSchemaCheckReport, SchemaCheckStatus, SchemaFieldCheck, verify_cms_schema,
+};
 pub use webhook::{
     OutrankArticleDto, OutrankWebhookConfig, OutrankWebhookPublisher, retry_backoff_schedule,
     validate_article_public_assets,
@@ -613,8 +617,31 @@ impl PublisherService {
             }
         }
 
-        let integration = match integration_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(id) => {
+        let product_repo = ProductRepo::new(self.pool.clone());
+        let product = product_repo.get(&article.product_id).await?;
+        let hub_cfg = if article.content_collection != crate::models::ContentCollection::Blog {
+            crate::scalable::parse_hubs_config_map(&product.scalable_hubs_config_json)
+                .get(article.content_collection.as_str())
+                .cloned()
+        } else {
+            None
+        };
+
+        let explicit_or_hub_int_id = integration_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                hub_cfg
+                    .as_ref()
+                    .and_then(|c| c.integration_id.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+            });
+
+        let base_integration = match explicit_or_hub_int_id {
+            Some(ref id) => {
                 let found = self.get_integration(id).await?;
                 if found.product_id != article.product_id {
                     return Err(EngineError::Validation(format!(
@@ -634,6 +661,57 @@ impl PublisherService {
                     ))
                 })?,
         };
+
+        let collection_override = hub_cfg
+            .as_ref()
+            .and_then(|c| c.cms_collection_override.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let integration = apply_collection_override(
+            &base_integration,
+            article.content_collection,
+            collection_override,
+        )?;
+
+        // Pre-publish CMS schema verification for scalable landing page hubs on remote CMSes
+        if !force
+            && article.content_collection != crate::models::ContentCollection::Blog
+            && matches!(
+                integration.kind,
+                IntegrationKind::Sanity | IntegrationKind::Payload | IntegrationKind::Wordpress
+            )
+        {
+            let schema_report = verify_cms_schema(
+                &self.http_client,
+                &self.vault,
+                Some(&base_integration),
+                article.content_collection,
+                collection_override,
+            )
+            .await?;
+            if matches!(
+                schema_report.status,
+                SchemaCheckStatus::MissingSchema | SchemaCheckStatus::AuthError
+            ) {
+                let now = now_utc_iso();
+                let msg = format!(
+                    "CMS schema check failed for `{}` ({}): {}",
+                    schema_report.target_collection,
+                    article.content_collection.as_str(),
+                    schema_report.summary
+                );
+                sqlx::query(
+                    "UPDATE articles SET publish_error = ?, updated_at = ? WHERE id = ?",
+                )
+                .bind(&msg)
+                .bind(&now)
+                .bind(&article.id)
+                .execute(&self.pool)
+                .await?;
+                return Err(EngineError::Validation(msg));
+            }
+        }
 
         match self
             .publish_with_integration(&article, &integration, mode)
@@ -791,16 +869,156 @@ impl PublisherService {
         product_id: &str,
         slug: &str,
     ) -> Result<bool, EngineError> {
+        self.check_article_slug_live_with_prefixes(product_id, slug, &[])
+            .await
+    }
+
+    pub async fn check_article_slug_live_with_prefixes(
+        &self,
+        product_id: &str,
+        slug: &str,
+        extra_prefixes: &[String],
+    ) -> Result<bool, EngineError> {
         let product = ProductRepo::new(self.pool.clone()).get(product_id).await?;
+        let mut prefixes = product.blog_path_prefixes();
+        for p in extra_prefixes {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() && !prefixes.iter().any(|existing| existing == trimmed) {
+                prefixes.push(trimmed.to_string());
+            }
+        }
         check_slug_already_live_with_timeout(
             &self.http_client,
             &product.website_url,
-            &product.blog_path_prefixes(),
+            &prefixes,
             slug,
             self.preflight_timeout,
         )
         .await
     }
+
+    pub async fn verify_hub_schema(
+        &self,
+        product_id: &str,
+        hub_id: crate::models::ContentCollection,
+        integration_id: Option<&str>,
+        cms_collection_override: Option<&str>,
+    ) -> Result<CmsSchemaCheckReport, EngineError> {
+        let product_repo = ProductRepo::new(self.pool.clone());
+        let mut product = product_repo.get(product_id).await?;
+        let mut hubs_map = crate::scalable::parse_hubs_config_map(&product.scalable_hubs_config_json);
+        let hub_cfg = hubs_map.get(hub_id.as_str()).cloned().unwrap_or_default();
+
+        let resolved_int_id = integration_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                hub_cfg
+                    .integration_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+            });
+
+        let integration = match resolved_int_id {
+            Some(ref id) => Some(self.get_integration(id).await?),
+            None => self.get_default_integration(&product.id).await?,
+        };
+
+        let resolved_override = cms_collection_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                hub_cfg
+                    .cms_collection_override
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            });
+
+        let report = verify_cms_schema(
+            &self.http_client,
+            &self.vault,
+            integration.as_ref(),
+            hub_id,
+            resolved_override,
+        )
+        .await?;
+
+        if integration.is_some() && hub_id != crate::models::ContentCollection::Blog {
+            let mut updated_cfg = hub_cfg;
+            updated_cfg.schema_status = Some(match report.status {
+                SchemaCheckStatus::Verified => "verified".to_string(),
+                SchemaCheckStatus::Warning => "warning".to_string(),
+                SchemaCheckStatus::MissingSchema => "missing_schema".to_string(),
+                SchemaCheckStatus::AuthError => "auth_error".to_string(),
+                SchemaCheckStatus::Unconfigured => "unconfigured".to_string(),
+            });
+            updated_cfg.schema_verified_at = Some(report.checked_at.clone());
+            hubs_map.insert(hub_id.as_str().to_string(), updated_cfg);
+            product.scalable_hubs_config_json = serde_json::to_string(&hubs_map)?;
+            product.updated_at = now_utc_iso();
+            let _ = product_repo.update(&product).await;
+        }
+
+        Ok(report)
+    }
+}
+
+fn apply_collection_override(
+    integration: &Integration,
+    collection: crate::models::ContentCollection,
+    collection_override: Option<&str>,
+) -> Result<Integration, EngineError> {
+    let Some(override_slug) = collection_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        if collection != crate::models::ContentCollection::Blog
+            && integration.kind == IntegrationKind::LocalMarkdown
+        {
+            let mut cloned = integration.clone();
+            let mut cfg: Value = serde_json::from_str(&cloned.config_json)?;
+            if let Some(out_dir) = cfg.get("output_dir").and_then(Value::as_str) {
+                let sub = std::path::Path::new(out_dir)
+                    .join(collection.as_str())
+                    .to_string_lossy()
+                    .into_owned();
+                cfg["output_dir"] = Value::String(sub);
+                cloned.config_json = serde_json::to_string(&cfg)?;
+            }
+            return Ok(cloned);
+        }
+        return Ok(integration.clone());
+    };
+
+    let mut cloned = integration.clone();
+    let mut cfg: Value = serde_json::from_str(&cloned.config_json)?;
+    match cloned.kind {
+        IntegrationKind::Sanity => {
+            cfg["document_type"] = Value::String(override_slug.to_string());
+        }
+        IntegrationKind::Payload => {
+            cfg["collection_slug"] = Value::String(override_slug.to_string());
+        }
+        IntegrationKind::Wordpress => {
+            cfg["post_type"] = Value::String(override_slug.to_string());
+        }
+        IntegrationKind::LocalMarkdown => {
+            if let Some(out_dir) = cfg.get("output_dir").and_then(Value::as_str) {
+                let sub = std::path::Path::new(out_dir)
+                    .join(override_slug)
+                    .to_string_lossy()
+                    .into_owned();
+                cfg["output_dir"] = Value::String(sub);
+            }
+        }
+        IntegrationKind::OutrankWebhook => {}
+    }
+    cloned.config_json = serde_json::to_string(&cfg)?;
+    Ok(cloned)
 }
 
 #[cfg(test)]
@@ -861,8 +1079,8 @@ mod tests {
                 id, product_id, scheduled_keyword_id, keyword, title, slug, meta_description,
                 content_markdown, content_html, image_url, image_local_path, image_alt,
                 tags_json, seo_score, seo_breakdown_json, fact_audit_json, slop_lint_json,
-                word_count, status, published_at, publish_error, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                word_count, status, published_at, publish_error, content_collection, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&article.id)
         .bind(&article.product_id)
@@ -885,6 +1103,7 @@ mod tests {
         .bind(article.status.as_str())
         .bind(&article.published_at)
         .bind(&article.publish_error)
+        .bind(article.content_collection.as_str())
         .bind(&article.created_at)
         .bind(&article.updated_at)
         .execute(pool)
@@ -1395,5 +1614,60 @@ mod tests {
             Some("2026-10-01T08:30:00.000Z"),
             "PublishMode::Update must preserve original published_at timestamp"
         );
+
+        // 5. Pre-publish CMS schema gate blocks scalable hub publish when remote collection is missing
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/glossary"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let payload_int = Integration {
+            id: new_uuid_v7(),
+            product_id: product.id.clone(),
+            name: "Payload Prod".into(),
+            kind: IntegrationKind::Payload,
+            config_json: serde_json::json!({
+                "site_url": server.uri(),
+                "collection_slug": "posts",
+            })
+            .to_string(),
+            secret_ref: Some("payload_key".into()),
+            handles_updates: true,
+            is_default: false,
+            created_at: now_utc_iso(),
+            updated_at: now_utc_iso(),
+        };
+        engine
+            .publishers()
+            .upsert_integration(&payload_int, Some("pk_test_123"))
+            .await
+            .unwrap();
+
+        let mut prod_updated = engine.products().get(&product.id).await.unwrap();
+        prod_updated.scalable_hubs_config_json = serde_json::json!({
+            "glossary": {
+                "enabled": true,
+                "integration_id": payload_int.id,
+                "cms_collection_override": "glossary"
+            }
+        })
+        .to_string();
+        engine.products().update(&prod_updated).await.unwrap();
+
+        let mut glossary_art = sample_article(&product.id);
+        glossary_art.id = new_uuid_v7();
+        glossary_art.slug = "what-is-waterfall-enrichment".into();
+        glossary_art.content_collection = crate::models::ContentCollection::Glossary;
+        insert_article(&pool, &glossary_art).await;
+
+        let schema_err = engine
+            .publishers()
+            .publish_article(&glossary_art.id, None, PublishMode::Create)
+            .await
+            .unwrap_err();
+        assert!(schema_err.to_string().contains("CMS schema check failed"));
+        assert!(schema_err.to_string().contains("glossary"));
     }
 }

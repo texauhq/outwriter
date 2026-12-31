@@ -23,12 +23,18 @@ fn default_wp_post_status() -> String {
     "publish".to_string()
 }
 
+fn default_wp_post_type() -> String {
+    "posts".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WordPressConfig {
     pub site_url: String,
     pub username: String,
     #[serde(default = "default_wp_post_status")]
     pub post_status: String,
+    #[serde(default = "default_wp_post_type")]
+    pub post_type: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -375,9 +381,10 @@ impl WordPressRestPublisher {
         &self,
         base_site: &str,
         auth_header: &str,
+        post_type: &str,
         slug: &str,
     ) -> Result<Option<i64>, EngineError> {
-        let lookup_url = format!("{base_site}/wp-json/wp/v2/posts");
+        let lookup_url = format!("{base_site}/wp-json/wp/v2/{post_type}");
         let resp = self
             .client
             .get(&lookup_url)
@@ -493,9 +500,17 @@ impl Publisher for WordPressRestPublisher {
             featured_media,
         };
 
+        let post_type = {
+            let trimmed = cfg.post_type.trim();
+            if trimmed.is_empty() {
+                "posts"
+            } else {
+                trimmed
+            }
+        };
         let resp = match mode {
             PublishMode::Create => {
-                let posts_url = format!("{base_site}/wp-json/wp/v2/posts");
+                let posts_url = format!("{base_site}/wp-json/wp/v2/{post_type}");
                 self.client
                     .post(&posts_url)
                     .timeout(self.request_timeout)
@@ -504,15 +519,15 @@ impl Publisher for WordPressRestPublisher {
                     .send()
                     .await
                     .map_err(|e| {
-                        EngineError::External(format!("WordPress POST /posts failed: {e}"))
+                        EngineError::External(format!("WordPress POST /{post_type} failed: {e}"))
                     })?
             }
             PublishMode::Update => {
                 if let Some(existing_id) = self
-                    .find_existing_post_id_by_slug(&base_site, &auth_header, safe_slug)
+                    .find_existing_post_id_by_slug(&base_site, &auth_header, post_type, safe_slug)
                     .await?
                 {
-                    let put_url = format!("{base_site}/wp-json/wp/v2/posts/{existing_id}");
+                    let put_url = format!("{base_site}/wp-json/wp/v2/{post_type}/{existing_id}");
                     self.client
                         .put(&put_url)
                         .timeout(self.request_timeout)
@@ -522,11 +537,11 @@ impl Publisher for WordPressRestPublisher {
                         .await
                         .map_err(|e| {
                             EngineError::External(format!(
-                                "WordPress PUT /posts/{existing_id} failed: {e}"
+                                "WordPress PUT /{post_type}/{existing_id} failed: {e}"
                             ))
                         })?
                 } else {
-                    let posts_url = format!("{base_site}/wp-json/wp/v2/posts");
+                    let posts_url = format!("{base_site}/wp-json/wp/v2/{post_type}");
                     self.client
                         .post(&posts_url)
                         .timeout(self.request_timeout)
@@ -536,7 +551,7 @@ impl Publisher for WordPressRestPublisher {
                         .await
                         .map_err(|e| {
                             EngineError::External(format!(
-                                "WordPress upsert POST /posts failed: {e}"
+                                "WordPress upsert POST /{post_type} failed: {e}"
                             ))
                         })?
                 }

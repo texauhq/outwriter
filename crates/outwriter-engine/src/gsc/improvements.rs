@@ -434,7 +434,13 @@ impl ImprovementService {
             .map(row_to_gsc_page_metric)
             .collect::<Result<Vec<_>, _>>()?;
 
-        let candidates = detect_improvement_candidates(&metrics, &product.blog_path_prefixes());
+        let mut prefixes = product.blog_path_prefixes();
+        for p in crate::scalable::active_hub_path_prefixes(&product) {
+            if !prefixes.iter().any(|existing| existing == &p) {
+                prefixes.push(p);
+            }
+        }
+        let candidates = detect_improvement_candidates(&metrics, &prefixes);
         let active_slugs: HashSet<String> = candidates.iter().map(|c| c.slug.clone()).collect();
         let now = now_utc_iso();
 
@@ -533,6 +539,7 @@ impl ImprovementService {
             "SELECT id, slug FROM improvement_tasks
              WHERE product_id = ?
                AND status = ?
+               AND is_manual = 0
                AND scheduled_for IS NULL
                AND baseline_markdown IS NULL
                AND rewrite_brief_json IS NULL
@@ -555,6 +562,77 @@ impl ImprovementService {
         }
 
         self.list_tasks(&product.id).await
+    }
+
+    pub async fn create_manual_improvement_task(
+        &self,
+        product_id: &str,
+        page_url: &str,
+    ) -> Result<ImprovementTask, EngineError> {
+        let product = ProductRepo::new(self.pool.clone()).get(product_id).await?;
+        let trimmed_url = page_url.trim();
+        if trimmed_url.is_empty() {
+            return Err(EngineError::Validation(
+                "page_url cannot be empty".to_string(),
+            ));
+        }
+        let slug = Url::parse(trimmed_url)
+            .ok()
+            .and_then(|u| {
+                u.path_segments()
+                    .and_then(|mut segs| segs.rfind(|s| !s.is_empty()).map(ToOwned::to_owned))
+            })
+            .unwrap_or_else(|| {
+                trimmed_url
+                    .trim_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("page")
+                    .to_string()
+            });
+
+        if let Some(existing_row) = sqlx::query(
+            "SELECT * FROM improvement_tasks
+             WHERE product_id = ? AND page_url = ? AND status != 'approved_pushed'
+             ORDER BY updated_at DESC LIMIT 1",
+        )
+        .bind(&product.id)
+        .bind(trimmed_url)
+        .fetch_optional(&self.pool)
+        .await?
+        {
+            return row_to_improvement_task(&existing_row);
+        }
+
+        let local_article_id: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM articles WHERE product_id = ? AND slug = ? ORDER BY updated_at DESC LIMIT 1",
+        )
+        .bind(&product.id)
+        .bind(&slug)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let id = new_uuid_v7();
+        let now = now_utc_iso();
+        sqlx::query(
+            "INSERT INTO improvement_tasks (
+                id, product_id, article_id, page_url, slug,
+                opportunity_type, projected_clicks, baseline_markdown,
+                rewrite_brief_json, rewritten_markdown, rewritten_title,
+                rewritten_meta, status, scheduled_for, is_manual, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'content_decay', 0, NULL, NULL, NULL, NULL, NULL, 'candidate', NULL, 1, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&product.id)
+        .bind(&local_article_id)
+        .bind(trimmed_url)
+        .bind(&slug)
+        .bind(&now)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+
+        self.get_task(&id).await
     }
 
     pub async fn list_tasks(

@@ -20,6 +20,7 @@ pub mod knowledge;
 pub mod models;
 pub mod providers;
 pub mod publishers;
+pub mod scalable;
 pub mod scheduler;
 pub mod secrets;
 pub mod visuals;
@@ -235,6 +236,14 @@ impl OutWriterEngine {
 
     pub fn citations(&self) -> CitationService {
         CitationService::new(self.pool.clone(), self.cli_runner.clone())
+    }
+
+    pub fn scalable(&self) -> crate::scalable::ScalablePagesService {
+        crate::scalable::ScalablePagesService::new(
+            self.pool.clone(),
+            self.cli_runner.clone(),
+            self.keyword_metrics.clone(),
+        )
     }
 
     pub fn scheduler(&self) -> SchedulerService {
