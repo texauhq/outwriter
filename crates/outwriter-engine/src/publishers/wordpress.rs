@@ -703,6 +703,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: "2026-12-28T07:58:12Z".to_string(),
             updated_at: "2026-12-28T07:58:12Z".to_string(),
         };
@@ -820,6 +824,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: "2026-12-28T09:00:00Z".to_string(),
             updated_at: "2026-12-28T09:00:00Z".to_string(),
         };
@@ -928,6 +936,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: now.clone(),
             updated_at: now.clone(),
         };

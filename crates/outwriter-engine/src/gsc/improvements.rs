@@ -96,6 +96,10 @@ pub(crate) fn row_to_improvement_task(row: &SqliteRow) -> Result<ImprovementTask
         rewritten_meta: row.try_get("rewritten_meta")?,
         status: ImprovementTaskStatus::from_str(&status_raw)?,
         scheduled_for: row.try_get("scheduled_for")?,
+        is_manual: row
+            .try_get::<i64, _>("is_manual")
+            .map(|v| v != 0)
+            .unwrap_or(false),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -1299,6 +1303,10 @@ impl ImprovementService {
                 status: ArticleStatus::Published,
                 published_at: Some(now.clone()),
                 publish_error: None,
+                force_published: false,
+                force_published_at: None,
+                content_collection: Default::default(),
+                target_path_prefix: None,
                 created_at: task.created_at.clone(),
                 updated_at: now.clone(),
             };
@@ -1772,6 +1780,10 @@ mod tests {
             status: ArticleStatus::Published,
             published_at: Some("2026-11-01T08:00:00Z".to_string()),
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: "2026-11-01T07:55:00Z".to_string(),
             updated_at: "2026-11-01T08:00:00Z".to_string(),
         };
@@ -2287,6 +2299,10 @@ mod tests {
             status: ArticleStatus::Published,
             published_at: Some(orig_published_at.to_string()),
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: orig_published_at.to_string(),
             updated_at: orig_published_at.to_string(),
         };

@@ -260,4 +260,104 @@ mod tests {
             assert_eq!(emb.checksum.as_ref(), res.checksum.as_ref());
         }
     }
+
+    #[tokio::test]
+    async fn migration_0006_upgrades_failed_fact_drafts_to_human_review_and_preserves_fks() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("upgrade.db");
+        let options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+
+        // Run migrations 1..=5 first
+        let mut pre = embedded_migrator();
+        pre.migrations.to_mut().retain(|m| m.version < 6);
+        pre.run(&pool).await.unwrap();
+
+        let now = now_utc_iso();
+        let prod_id = new_uuid_v7();
+        let art_failed_id = new_uuid_v7();
+        let art_clean_id = new_uuid_v7();
+
+        sqlx::query(
+            "INSERT INTO products (id, name, website_url, created_at, updated_at) VALUES (?, 'TestCo', 'https://test.co', ?, ?)",
+        )
+        .bind(&prod_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO articles (id, product_id, keyword, title, slug, fact_audit_json, status, created_at, updated_at)
+             VALUES (?, ?, 'kw1', 'Blocked Draft', 'blocked-draft', '{\"passed\":false,\"violations\":[{\"quote\":\"x\",\"explanation\":\"y\",\"fix\":\"z\"}]}', 'draft', ?, ?)",
+        )
+        .bind(&art_failed_id)
+        .bind(&prod_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO articles (id, product_id, keyword, title, slug, fact_audit_json, status, created_at, updated_at)
+             VALUES (?, ?, 'kw2', 'Clean Draft', 'clean-draft', '{\"passed\":true,\"violations\":[]}', 'draft', ?, ?)",
+        )
+        .bind(&art_clean_id)
+        .bind(&prod_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Foreign key child row referencing articles(id)
+        sqlx::query(
+            "INSERT INTO article_revisions (id, article_id, product_id, revision_number, reason, title, meta_description, content_markdown, created_at)
+             VALUES (?, ?, ?, 1, 'initial', 'Blocked Draft', '', 'body', ?)",
+        )
+        .bind(new_uuid_v7())
+        .bind(&art_failed_id)
+        .bind(&prod_id)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Now run full migrator including 0006
+        embedded_migrator().run(&pool).await.unwrap();
+
+        let (failed_status,): (String,) =
+            sqlx::query_as("SELECT status FROM articles WHERE id = ?")
+                .bind(&art_failed_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(failed_status, "human_review");
+
+        let (clean_status,): (String,) =
+            sqlx::query_as("SELECT status FROM articles WHERE id = ?")
+                .bind(&art_clean_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(clean_status, "draft");
+
+        let (rev_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM article_revisions WHERE article_id = ?")
+                .bind(&art_failed_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rev_count, 1);
+    }
 }

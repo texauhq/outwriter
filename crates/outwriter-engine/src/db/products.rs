@@ -44,6 +44,15 @@ pub(crate) fn row_to_product(row: &SqliteRow) -> Result<Product, EngineError> {
         mention_similar_products: row.try_get::<i64, _>("mention_similar_products")? != 0,
         first_person_enabled: row.try_get::<i64, _>("first_person_enabled")? != 0,
         asset_store_config_json: row.try_get("asset_store_config_json")?,
+        logo_light_path: row.try_get("logo_light_path").unwrap_or(None),
+        logo_dark_path: row.try_get("logo_dark_path").unwrap_or(None),
+        logo_has_wordmark: row
+            .try_get::<i64, _>("logo_has_wordmark")
+            .map(|v| v != 0)
+            .unwrap_or(false),
+        scalable_hubs_config_json: row
+            .try_get("scalable_hubs_config_json")
+            .unwrap_or_else(|_| "{}".to_string()),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -111,9 +120,11 @@ impl ProductRepo {
                 custom_image_preset_id, custom_featured_preset_id,
                 toc_enabled, video_enabled, youtube_channel_url, cta_enabled,
                 infographics_enabled, emojis_enabled, mention_similar_products,
-                first_person_enabled, asset_store_config_json, created_at, updated_at
+                first_person_enabled, asset_store_config_json,
+                logo_light_path, logo_dark_path, logo_has_wordmark, scalable_hubs_config_json,
+                created_at, updated_at
             ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )",
         )
         .bind(&product.id)
@@ -150,6 +161,10 @@ impl ProductRepo {
         .bind(i64::from(product.mention_similar_products))
         .bind(i64::from(product.first_person_enabled))
         .bind(&product.asset_store_config_json)
+        .bind(&product.logo_light_path)
+        .bind(&product.logo_dark_path)
+        .bind(i64::from(product.logo_has_wordmark))
+        .bind(&product.scalable_hubs_config_json)
         .bind(&product.created_at)
         .bind(&product.updated_at)
         .execute(&self.pool)
@@ -194,6 +209,10 @@ impl ProductRepo {
                 mention_similar_products = ?,
                 first_person_enabled = ?,
                 asset_store_config_json = ?,
+                logo_light_path = ?,
+                logo_dark_path = ?,
+                logo_has_wordmark = ?,
+                scalable_hubs_config_json = ?,
                 created_at = ?,
                 updated_at = ?
             WHERE id = ?",
@@ -231,6 +250,10 @@ impl ProductRepo {
         .bind(i64::from(product.mention_similar_products))
         .bind(i64::from(product.first_person_enabled))
         .bind(&product.asset_store_config_json)
+        .bind(&product.logo_light_path)
+        .bind(&product.logo_dark_path)
+        .bind(i64::from(product.logo_has_wordmark))
+        .bind(&product.scalable_hubs_config_json)
         .bind(&product.created_at)
         .bind(&product.updated_at)
         .bind(&product.id)
@@ -259,9 +282,11 @@ impl ProductRepo {
                 custom_image_preset_id, custom_featured_preset_id,
                 toc_enabled, video_enabled, youtube_channel_url, cta_enabled,
                 infographics_enabled, emojis_enabled, mention_similar_products,
-                first_person_enabled, asset_store_config_json, created_at, updated_at
+                first_person_enabled, asset_store_config_json,
+                logo_light_path, logo_dark_path, logo_has_wordmark, scalable_hubs_config_json,
+                created_at, updated_at
             ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
@@ -297,6 +322,10 @@ impl ProductRepo {
                 mention_similar_products = excluded.mention_similar_products,
                 first_person_enabled = excluded.first_person_enabled,
                 asset_store_config_json = excluded.asset_store_config_json,
+                logo_light_path = excluded.logo_light_path,
+                logo_dark_path = excluded.logo_dark_path,
+                logo_has_wordmark = excluded.logo_has_wordmark,
+                scalable_hubs_config_json = excluded.scalable_hubs_config_json,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at",
         )
@@ -334,6 +363,10 @@ impl ProductRepo {
         .bind(i64::from(product.mention_similar_products))
         .bind(i64::from(product.first_person_enabled))
         .bind(&product.asset_store_config_json)
+        .bind(&product.logo_light_path)
+        .bind(&product.logo_dark_path)
+        .bind(i64::from(product.logo_has_wordmark))
+        .bind(&product.scalable_hubs_config_json)
         .bind(&product.created_at)
         .bind(&product.updated_at)
         .execute(&self.pool)

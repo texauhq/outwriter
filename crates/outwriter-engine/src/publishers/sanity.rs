@@ -559,6 +559,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: now.clone(),
             updated_at: now,
         };

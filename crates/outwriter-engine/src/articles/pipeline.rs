@@ -131,6 +131,17 @@ pub(crate) fn row_to_article(row: &SqliteRow) -> Result<Article, EngineError> {
         status: ArticleStatus::from_str(&status)?,
         published_at: row.try_get("published_at")?,
         publish_error: row.try_get("publish_error")?,
+        force_published: row
+            .try_get::<i64, _>("force_published")
+            .map(|v| v != 0)
+            .unwrap_or(false),
+        force_published_at: row.try_get("force_published_at").unwrap_or(None),
+        content_collection: row
+            .try_get::<String, _>("content_collection")
+            .ok()
+            .and_then(|s| crate::models::ContentCollection::from_str(&s).ok())
+            .unwrap_or_default(),
+        target_path_prefix: row.try_get("target_path_prefix").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })

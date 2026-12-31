@@ -241,6 +241,12 @@ pub(crate) fn row_to_keyword_record(row: &SqliteRow) -> Result<KeywordRecord, En
         quality_questions_json: row.try_get("quality_questions_json")?,
         generation_source: KeywordGenerationSource::from_str(&generation_source)?,
         generation_context: row.try_get("generation_context")?,
+        content_collection: row
+            .try_get::<String, _>("content_collection")
+            .ok()
+            .and_then(|s| crate::models::ContentCollection::from_str(&s).ok())
+            .unwrap_or_default(),
+        target_path_prefix: row.try_get("target_path_prefix").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -275,6 +281,16 @@ pub(crate) fn row_to_scheduled_keyword(row: &SqliteRow) -> Result<ScheduledKeywo
         status: ScheduledKeywordStatus::from_str(&status)?,
         article_id: row.try_get("article_id")?,
         error_message: row.try_get("error_message")?,
+        hold_for_human_review: row
+            .try_get::<i64, _>("hold_for_human_review")
+            .map(|v| v != 0)
+            .unwrap_or(false),
+        content_collection: row
+            .try_get::<String, _>("content_collection")
+            .ok()
+            .and_then(|s| crate::models::ContentCollection::from_str(&s).ok())
+            .unwrap_or_default(),
+        target_path_prefix: row.try_get("target_path_prefix").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })

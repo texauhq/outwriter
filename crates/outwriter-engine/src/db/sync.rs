@@ -9,10 +9,11 @@ use crate::sqlx::{self, Row, Sqlite, SqlitePool, Transaction};
 use crate::db::products::{row_to_competitor, row_to_product, row_to_target_audience};
 use crate::models::{
     now_utc_iso, AiCitationQuestion, Article, ArticleStatus, ArticleSubtype, ArticleType,
-    Competitor, DemandTier, FactCategory, ImagePreset, ImagePresetKind, Integration,
-    IntegrationKind, KeywordGenerationSource, KeywordRecord, KnowledgeFact, KnowledgeSource,
-    KnowledgeSourceStatus, KnowledgeSourceType, LinkTarget, MergeStats, Product, ScheduledKeyword,
-    ScheduledKeywordStatus, TargetAudience, TargetLength, VolumeSource, WorkspaceBundle,
+    Competitor, ContentCollection, DemandTier, FactCategory, ImagePreset, ImagePresetKind,
+    Integration, IntegrationKind, KeywordGenerationSource, KeywordRecord, KnowledgeFact,
+    KnowledgeSource, KnowledgeSourceStatus, KnowledgeSourceType, LinkTarget, MergeStats, Product,
+    ScheduledKeyword, ScheduledKeywordStatus, TargetAudience, TargetLength, VolumeSource,
+    WorkspaceBundle,
 };
 use crate::EngineError;
 
@@ -85,6 +86,12 @@ fn row_to_keyword_record(row: &SqliteRow) -> Result<KeywordRecord, EngineError> 
         quality_questions_json: row.try_get("quality_questions_json")?,
         generation_source: KeywordGenerationSource::from_str(&generation_source)?,
         generation_context: row.try_get("generation_context")?,
+        content_collection: row
+            .try_get::<String, _>("content_collection")
+            .ok()
+            .and_then(|s| ContentCollection::from_str(&s).ok())
+            .unwrap_or(ContentCollection::Blog),
+        target_path_prefix: row.try_get("target_path_prefix").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -119,6 +126,16 @@ fn row_to_scheduled_keyword(row: &SqliteRow) -> Result<ScheduledKeyword, EngineE
         status: ScheduledKeywordStatus::from_str(&status)?,
         article_id: row.try_get("article_id")?,
         error_message: row.try_get("error_message")?,
+        hold_for_human_review: row
+            .try_get::<i64, _>("hold_for_human_review")
+            .map(|v| v != 0)
+            .unwrap_or(false),
+        content_collection: row
+            .try_get::<String, _>("content_collection")
+            .ok()
+            .and_then(|s| ContentCollection::from_str(&s).ok())
+            .unwrap_or(ContentCollection::Blog),
+        target_path_prefix: row.try_get("target_path_prefix").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -178,6 +195,17 @@ fn row_to_article(row: &SqliteRow) -> Result<Article, EngineError> {
         status: ArticleStatus::from_str(&status)?,
         published_at: row.try_get("published_at")?,
         publish_error: row.try_get("publish_error")?,
+        force_published: row
+            .try_get::<i64, _>("force_published")
+            .map(|v| v != 0)
+            .unwrap_or(false),
+        force_published_at: row.try_get("force_published_at").unwrap_or(None),
+        content_collection: row
+            .try_get::<String, _>("content_collection")
+            .ok()
+            .and_then(|s| ContentCollection::from_str(&s).ok())
+            .unwrap_or(ContentCollection::Blog),
+        target_path_prefix: row.try_get("target_path_prefix").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -838,8 +866,9 @@ async fn merge_keyword_record(
             id, product_id, keyword, search_volume, demand_tier, difficulty,
             opportunity_score, volume_source, article_type, article_subtype,
             target_length, quality_questions_json, generation_source,
-            generation_context, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            generation_context, content_collection, target_path_prefix,
+            created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
             product_id = excluded.product_id,
             keyword = excluded.keyword,
@@ -854,6 +883,8 @@ async fn merge_keyword_record(
             quality_questions_json = excluded.quality_questions_json,
             generation_source = excluded.generation_source,
             generation_context = excluded.generation_context,
+            content_collection = excluded.content_collection,
+            target_path_prefix = excluded.target_path_prefix,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at",
     )
@@ -871,6 +902,8 @@ async fn merge_keyword_record(
     .bind(&item.quality_questions_json)
     .bind(item.generation_source.as_str())
     .bind(&item.generation_context)
+    .bind(item.content_collection.as_str())
+    .bind(&item.target_path_prefix)
     .bind(&item.created_at)
     .bind(&item.updated_at)
     .execute(&mut **tx)
@@ -904,8 +937,9 @@ async fn upsert_scheduled_keyword_row(
             target_length, quality_questions_json, generation_source,
             generation_context, utc_scheduled_date, slot_index,
             quality_answers_json, status, article_id, error_message,
+            hold_for_human_review, content_collection, target_path_prefix,
             created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
             product_id = excluded.product_id,
             keyword = excluded.keyword,
@@ -926,6 +960,9 @@ async fn upsert_scheduled_keyword_row(
             status = excluded.status,
             article_id = excluded.article_id,
             error_message = excluded.error_message,
+            hold_for_human_review = excluded.hold_for_human_review,
+            content_collection = excluded.content_collection,
+            target_path_prefix = excluded.target_path_prefix,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at",
     )
@@ -949,6 +986,9 @@ async fn upsert_scheduled_keyword_row(
     .bind(item.status.as_str())
     .bind(&item.article_id)
     .bind(&item.error_message)
+    .bind(i64::from(item.hold_for_human_review))
+    .bind(item.content_collection.as_str())
+    .bind(&item.target_path_prefix)
     .bind(&item.created_at)
     .bind(&item.updated_at)
     .execute(&mut **tx)
@@ -1233,8 +1273,9 @@ async fn merge_article(
             meta_description, content_markdown, content_html, image_url,
             image_local_path, image_alt, tags_json, seo_score, seo_breakdown_json,
             fact_audit_json, slop_lint_json, word_count, status, published_at,
-            publish_error, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            publish_error, force_published, force_published_at, content_collection,
+            target_path_prefix, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
             product_id = excluded.product_id,
             scheduled_keyword_id = excluded.scheduled_keyword_id,
@@ -1256,6 +1297,10 @@ async fn merge_article(
             status = excluded.status,
             published_at = excluded.published_at,
             publish_error = excluded.publish_error,
+            force_published = excluded.force_published,
+            force_published_at = excluded.force_published_at,
+            content_collection = excluded.content_collection,
+            target_path_prefix = excluded.target_path_prefix,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at",
     )
@@ -1280,6 +1325,10 @@ async fn merge_article(
     .bind(item.status.as_str())
     .bind(&item.published_at)
     .bind(&item.publish_error)
+    .bind(i64::from(item.force_published))
+    .bind(&item.force_published_at)
+    .bind(item.content_collection.as_str())
+    .bind(&item.target_path_prefix)
     .bind(&item.created_at)
     .bind(&item.updated_at)
     .execute(&mut **tx)
@@ -1547,6 +1596,8 @@ mod tests {
             quality_questions_json: "[]".into(),
             generation_source: KeywordGenerationSource::Playbook,
             generation_context: "alternatives".into(),
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: ts.clone(),
             updated_at: ts.clone(),
         };
@@ -1571,6 +1622,9 @@ mod tests {
             status: ScheduledKeywordStatus::Scheduled,
             article_id: None,
             error_message: None,
+            hold_for_human_review: false,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: ts.clone(),
             updated_at: ts.clone(),
         };
@@ -1619,6 +1673,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: ts.clone(),
             updated_at: ts.clone(),
         };
@@ -1779,6 +1837,9 @@ mod tests {
                 status: ScheduledKeywordStatus::Scheduled,
                 article_id: None,
                 error_message: None,
+                hold_for_human_review: false,
+                content_collection: Default::default(),
+                target_path_prefix: None,
                 created_at: t1.clone(),
                 updated_at: updated_at.to_string(),
             }
@@ -1809,6 +1870,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: t1.clone(),
             updated_at: t1.clone(),
         };

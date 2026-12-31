@@ -118,6 +118,14 @@ pub struct Product {
     pub mention_similar_products: bool,
     pub first_person_enabled: bool,
     pub asset_store_config_json: String,
+    #[serde(default)]
+    pub logo_light_path: Option<String>,
+    #[serde(default)]
+    pub logo_dark_path: Option<String>,
+    #[serde(default)]
+    pub logo_has_wordmark: bool,
+    #[serde(default = "default_empty_json_object")]
+    pub scalable_hubs_config_json: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -160,6 +168,10 @@ impl Product {
             mention_similar_products: false,
             first_person_enabled: false,
             asset_store_config_json: "{}".to_string(),
+            logo_light_path: None,
+            logo_dark_path: None,
+            logo_has_wordmark: false,
+            scalable_hubs_config_json: "{}".to_string(),
             created_at: now.clone(),
             updated_at: now,
         }
@@ -561,6 +573,75 @@ impl FromStr for KeywordGenerationSource {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentCollection {
+    #[default]
+    Blog,
+    Glossary,
+    Alternatives,
+    Comparison,
+    Templates,
+    UseCases,
+    Integrations,
+    Playbooks,
+    Pricing,
+}
+
+impl ContentCollection {
+    pub const ALL_SCALABLE_HUBS: [ContentCollection; 8] = [
+        ContentCollection::Glossary,
+        ContentCollection::Alternatives,
+        ContentCollection::Comparison,
+        ContentCollection::Templates,
+        ContentCollection::UseCases,
+        ContentCollection::Integrations,
+        ContentCollection::Playbooks,
+        ContentCollection::Pricing,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Blog => "blog",
+            Self::Glossary => "glossary",
+            Self::Alternatives => "alternatives",
+            Self::Comparison => "comparison",
+            Self::Templates => "templates",
+            Self::UseCases => "use_cases",
+            Self::Integrations => "integrations",
+            Self::Playbooks => "playbooks",
+            Self::Pricing => "pricing",
+        }
+    }
+}
+
+impl fmt::Display for ContentCollection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ContentCollection {
+    type Err = EngineError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "blog" | "" => Ok(Self::Blog),
+            "glossary" => Ok(Self::Glossary),
+            "alternatives" => Ok(Self::Alternatives),
+            "comparison" => Ok(Self::Comparison),
+            "templates" => Ok(Self::Templates),
+            "use_cases" | "use-cases" => Ok(Self::UseCases),
+            "integrations" => Ok(Self::Integrations),
+            "playbooks" => Ok(Self::Playbooks),
+            "pricing" => Ok(Self::Pricing),
+            other => Err(EngineError::Validation(format!(
+                "invalid content_collection: {other}"
+            ))),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeywordRecord {
     pub id: String,
@@ -577,6 +658,10 @@ pub struct KeywordRecord {
     pub quality_questions_json: String,
     pub generation_source: KeywordGenerationSource,
     pub generation_context: String,
+    #[serde(default)]
+    pub content_collection: ContentCollection,
+    #[serde(default)]
+    pub target_path_prefix: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -645,6 +730,12 @@ pub struct ScheduledKeyword {
     pub status: ScheduledKeywordStatus,
     pub article_id: Option<String>,
     pub error_message: Option<String>,
+    #[serde(default)]
+    pub hold_for_human_review: bool,
+    #[serde(default)]
+    pub content_collection: ContentCollection,
+    #[serde(default)]
+    pub target_path_prefix: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -727,6 +818,7 @@ pub struct LinkTarget {
 #[serde(rename_all = "snake_case")]
 pub enum ArticleStatus {
     Draft,
+    HumanReview,
     Ready,
     Published,
     PublishFailed,
@@ -736,6 +828,7 @@ impl ArticleStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Draft => "draft",
+            Self::HumanReview => "human_review",
             Self::Ready => "ready",
             Self::Published => "published",
             Self::PublishFailed => "publish_failed",
@@ -749,6 +842,7 @@ impl FromStr for ArticleStatus {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "draft" => Ok(Self::Draft),
+            "human_review" => Ok(Self::HumanReview),
             "ready" => Ok(Self::Ready),
             "published" => Ok(Self::Published),
             "publish_failed" => Ok(Self::PublishFailed),
@@ -782,6 +876,14 @@ pub struct Article {
     pub status: ArticleStatus,
     pub published_at: Option<String>,
     pub publish_error: Option<String>,
+    #[serde(default)]
+    pub force_published: bool,
+    #[serde(default)]
+    pub force_published_at: Option<String>,
+    #[serde(default)]
+    pub content_collection: ContentCollection,
+    #[serde(default)]
+    pub target_path_prefix: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -991,6 +1093,8 @@ pub struct ImprovementTask {
     pub rewritten_meta: Option<String>,
     pub status: ImprovementTaskStatus,
     pub scheduled_for: Option<String>,
+    #[serde(default)]
+    pub is_manual: bool,
     pub created_at: String,
     pub updated_at: String,
 }
