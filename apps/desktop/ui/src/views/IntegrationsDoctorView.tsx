@@ -36,7 +36,7 @@ interface IntegrationsDoctorViewProps {
 }
 
 const KIND_LABELS: Record<IntegrationKind, string> = {
-  outrank_webhook: "Outrank Bearer Webhook",
+  webhook: "Custom Bearer Webhook",
   sanity: "Sanity CMS (Direct API + CDN Assets)",
   payload: "Payload CMS (Direct REST + Media)",
   local_markdown: "Local Markdown + Assets",
@@ -51,12 +51,20 @@ export default function IntegrationsDoctorView({
   onProvidersRefreshed,
 }: IntegrationsDoctorViewProps): React.ReactElement {
   const [integrations, setIntegrations] = useState<Integration[]>([]);
-  const [kind, setKind] = useState<IntegrationKind>("outrank_webhook");
+  const [kind, setKind] = useState<IntegrationKind>("webhook");
   const [name, setName] = useState<string>("");
   const [endpointOrDir, setEndpointOrDir] = useState<string>("");
   const [wpUsername, setWpUsername] = useState<string>("");
   const [sanityDataset, setSanityDataset] = useState<string>("production");
   const [sanityDocType, setSanityDocType] = useState<string>("post");
+  const [sanityBodyField, setSanityBodyField] = useState<string>("body");
+  const [sanityBodyFormat, setSanityBodyFormat] = useState<
+    "portable_text" | "markdown" | "html"
+  >("portable_text");
+  const [sanityImageBlockType, setSanityImageBlockType] =
+    useState<string>("image");
+  const [sanityCodeBlockType, setSanityCodeBlockType] = useState<string>("");
+  const [sanityTableBlockType, setSanityTableBlockType] = useState<string>("");
   const [sanityBlogPrefix, setSanityBlogPrefix] = useState<string>("");
   const [payloadCollection, setPayloadCollection] = useState<string>("posts");
   const [payloadMediaCollection, setPayloadMediaCollection] =
@@ -108,7 +116,7 @@ export default function IntegrationsDoctorView({
     if (!product || !name.trim() || !endpointOrDir.trim()) return;
     setErrorMessage(null);
     const configJson =
-      kind === "outrank_webhook"
+      kind === "webhook"
         ? JSON.stringify({ endpoint_url: endpointOrDir.trim() })
         : kind === "local_markdown"
           ? JSON.stringify({
@@ -124,6 +132,11 @@ export default function IntegrationsDoctorView({
                 document_type: sanityDocType.trim() || "post",
                 publish_immediately: true,
                 site_blog_url_prefix: sanityBlogPrefix.trim() || null,
+                body_field: sanityBodyField.trim() || "body",
+                body_format: sanityBodyFormat,
+                image_block_type: sanityImageBlockType.trim() || "image",
+                code_block_type: sanityCodeBlockType.trim() || null,
+                table_block_type: sanityTableBlockType.trim() || null,
               })
             : kind === "payload"
               ? JSON.stringify({
@@ -280,7 +293,7 @@ export default function IntegrationsDoctorView({
           CMS Integrations &amp; Provider Doctor
         </h1>
         <p className="text-xs text-slate-500">
-          Configure Sanity CMS, Payload CMS, Outrank Bearer Webhooks, WordPress REST, Local Markdown, local signed-in AI CLIs, and the{" "}
+          Configure Sanity CMS, Payload CMS, Custom Bearer Webhooks, WordPress REST, Local Markdown, local signed-in AI CLIs, and the{" "}
           <code className="font-mono">outwriter</code> sidecar CLI.
         </p>
       </div>
@@ -869,7 +882,7 @@ export default function IntegrationsDoctorView({
                 onChange={(e) => setKind(e.target.value as IntegrationKind)}
                 className="ow-select mt-1"
               >
-                <option value="outrank_webhook">Outrank Bearer Webhook</option>
+                <option value="webhook">Custom Bearer Webhook</option>
                 <option value="sanity">Sanity CMS (Direct API + CDN Assets)</option>
                 <option value="payload">Payload CMS (Direct REST + Media)</option>
                 <option value="local_markdown">Local Markdown + Frontmatter</option>
@@ -893,8 +906,8 @@ export default function IntegrationsDoctorView({
 
             <div>
               <label className="block text-xs font-medium text-slate-700">
-                {kind === "outrank_webhook"
-                  ? "Webhook Endpoint URL (POST /api/outrank)"
+                {kind === "webhook"
+                  ? "Webhook Endpoint URL (POST /api/webhook)"
                   : kind === "local_markdown"
                     ? "Local Output Directory"
                     : kind === "sanity"
@@ -909,8 +922,8 @@ export default function IntegrationsDoctorView({
                 value={endpointOrDir}
                 onChange={(e) => setEndpointOrDir(e.target.value)}
                 placeholder={
-                  kind === "outrank_webhook"
-                    ? "https://example.com/api/outrank"
+                  kind === "webhook"
+                    ? "https://example.com/api/webhook"
                     : kind === "local_markdown"
                       ? "./content/blog"
                       : kind === "sanity"
@@ -947,7 +960,81 @@ export default function IntegrationsDoctorView({
                     className="ow-input mt-1 font-mono text-xs"
                   />
                 </div>
-                <div className="col-span-2">
+                <div>
+                  <label
+                    htmlFor="sanity-body-field"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Body Field
+                  </label>
+                  <input
+                    id="sanity-body-field"
+                    type="text"
+                    value={sanityBodyField}
+                    onChange={(e) => setSanityBodyField(e.target.value)}
+                    placeholder="body"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="sanity-body-format"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Body Format
+                  </label>
+                  <select
+                    id="sanity-body-format"
+                    value={sanityBodyFormat}
+                    onChange={(e) =>
+                      setSanityBodyFormat(
+                        e.target.value as "portable_text" | "markdown" | "html"
+                      )
+                    }
+                    className="ow-select mt-1 text-xs"
+                  >
+                    <option value="portable_text">Portable Text (JSON)</option>
+                    <option value="markdown">Markdown String</option>
+                    <option value="html">HTML String</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Image Block Type
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityImageBlockType}
+                    onChange={(e) => setSanityImageBlockType(e.target.value)}
+                    placeholder="image"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Code Block Type (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityCodeBlockType}
+                    onChange={(e) => setSanityCodeBlockType(e.target.value)}
+                    placeholder="code or codeBlock"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Table Block Type (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={sanityTableBlockType}
+                    onChange={(e) => setSanityTableBlockType(e.target.value)}
+                    placeholder="table"
+                    className="ow-input mt-1 font-mono text-xs"
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-medium text-slate-700">
                     Public Blog URL Prefix (Optional)
                   </label>
@@ -1028,7 +1115,7 @@ export default function IntegrationsDoctorView({
             {kind !== "local_markdown" && (
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  {kind === "outrank_webhook"
+                  {kind === "webhook"
                     ? "Bearer Access Token"
                     : kind === "sanity"
                       ? "Sanity API Write Token"
@@ -1110,7 +1197,7 @@ export default function IntegrationsDoctorView({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {intg.kind === "outrank_webhook" && (
+                      {intg.kind === "webhook" && (
                         <button
                           type="button"
                           onClick={() => void handleTestDelivery(intg.id)}

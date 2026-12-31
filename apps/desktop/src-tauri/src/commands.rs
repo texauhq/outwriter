@@ -3224,7 +3224,7 @@ mod tests {
             .test_integration_webhook(&integration.id)
             .await
             .unwrap_err();
-        assert!(non_webhook_err.contains("outrank_webhook"));
+        assert!(non_webhook_err.contains("webhook"));
         let publish_receipt = controller
             .publish_article(&regen.id, Some(&integration.id), Some("create"), None)
             .await
@@ -3338,7 +3338,7 @@ mod tests {
             .await;
 
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .and(header("authorization", "Bearer secret-webhook-token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
             .mount(&server)
@@ -3432,7 +3432,7 @@ mod tests {
             1
         );
 
-        // GSC Improvement discovery -> backfill -> brief -> execute -> approve_improvement via Outrank webhook
+        // GSC Improvement discovery -> backfill -> brief -> execute -> approve_improvement via webhook
         let legacy_url = format!("{}/blog/legacy-enrichment-guide", server.uri());
         sqlx::query(
             "INSERT INTO gsc_page_metrics (
@@ -3494,15 +3494,15 @@ mod tests {
         let rewritten = controller.execute_improvement(&task_id).await.unwrap();
         assert!(rewritten.rewritten_markdown.is_some());
 
-        let webhook_endpoint = format!("{}/api/outrank", server.uri());
+        let webhook_endpoint = format!("{}/api/webhook", server.uri());
         let now = now_utc_iso();
         let webhook_int = controller
             .upsert_integration(UpsertIntegrationRequest {
                 integration: Integration {
                     id: new_uuid_v7(),
                     product_id: prod.id.clone(),
-                    name: "Outrank Webhook".to_string(),
-                    kind: IntegrationKind::OutrankWebhook,
+                    name: "Custom Webhook".to_string(),
+                    kind: IntegrationKind::Webhook,
                     config_json: json!({ "endpoint_url": webhook_endpoint }).to_string(),
                     secret_ref: None,
                     handles_updates: true,

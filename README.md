@@ -26,7 +26,7 @@ On Ubuntu / Debian, install the `.deb` package (which also installs the `outwrit
 sudo apt install ./OutWriter-linux-amd64.deb   # or ./OutWriter-linux-arm64.deb
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) builds these installers on every `v*` tag, attaches `SHA256SUMS.txt`, signed in-app updater manifests (`latest.json`), and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
+GitHub Actions (`.github/workflows/build.yml`) bumps the workspace version, tags a `v*` release when `feat:` or `fix:` commits merge to `main` (or on manual `v*` tags), builds these installers, attaches `SHA256SUMS.txt`, signed in-app updater manifests (`latest.json`), and GitHub Sigstore SLSA build provenance attestations, and publishes them to **GitHub Releases**.
 
 See [`docs/release-signing.md`](docs/release-signing.md) for checksum/attestation verification commands and instructions for adding Apple Developer ID and Windows Authenticode certificates.
 
@@ -39,7 +39,7 @@ See [`docs/release-signing.md`](docs/release-signing.md) for checksum/attestatio
 3. **Website-to-`DESIGN.md` Brand Visual Engine**: Crawls your live site's HTML and CSS stylesheets into an editable `DESIGN.md` specification and machine-readable color/surface tokens (`BrandDesignTokens`). Every article renders a `2400x1260` WebP cover plus two `1600x900` WebP inline diagrams (`process_steps`, `architecture_hub`, `comparison_bars`, `metric_table`) via `resvg` using bundled SIL OFL fonts so covers and charts match your website's palette and contrast rules.
 4. **Cross-Model Fact Audit & `no-ai-slop` Gate**: Runs a 6-stage pipeline (SERP research, grounded outline, practitioner draft + chart specs, cross-model fact audit against enabled Business Knowledge facts, deterministic 14-check 100-point SEO scorer, and deterministic `no-ai-slop` linter). Articles with unresolved factual contradictions or banned AI phrases are held from auto-publishing.
 5. **GSC Content Improvements & 3-Engine AI Citations**: Detects striking-distance, low-CTR, and decaying URLs from Search Console for side-by-side Markdown rewrites, and tests whether Claude, Codex, and Gemini cite your product for buyer-intent questions.
-6. **Native Multi-CMS Publishing**: Pushes finished articles and WebP visuals directly to **Payload CMS**, **Sanity CMS**, **WordPress**, **Outrank-compatible Bearer + HMAC-SHA256 Webhooks**, or **Local Markdown + YAML frontmatter**.
+6. **Native Multi-CMS Publishing**: Pushes finished articles and WebP visuals directly to **Payload CMS**, **Sanity CMS**, **WordPress**, **Custom Bearer Webhooks**, or **Local Markdown + YAML frontmatter**.
 7. **Headless CLI & MCP Server**: Ships a standalone `outwriter` binary (plus `outwriter mcp` JSON-RPC 2.0 stdio server) sharing the same SQLite database and encrypted vault as the desktop app.
 
 ## Workspace Layout
@@ -47,7 +47,7 @@ See [`docs/release-signing.md`](docs/release-signing.md) for checksum/attestatio
 - `crates/outwriter-engine`: Core Rust library (SQLite migrations, AES-256-GCM / OS Keychain vault, website crawler, `DESIGN.md` extractor, `resvg` visual engine, 6-stage article pipeline, GSC sync, AI citations, background scheduler, and CMS publishers).
 - `crates/outwriter-cli`: Headless `outwriter` CLI and stdio MCP server (`outwriter mcp`).
 - `apps/desktop`: Tauri v2 host (`src-tauri`) and React 19 + Tailwind CSS 4 + TipTap WYSIWYG desktop interface (`ui`).
-- `docs/cms-integrations.md`: Setup guide for Payload CMS, Sanity CMS, Outrank Webhooks, WordPress, and Local Markdown.
+- `docs/cms-integrations.md`: Setup guide for Payload CMS, Sanity CMS, Custom Webhooks, WordPress, and Local Markdown.
 
 ## Prerequisites
 
@@ -123,7 +123,7 @@ Help me set up OutWriter locally from this repository. Follow these steps in ord
      - My product name and live website URL
      - Target country and language
      - Optional: Google Search Console property (`sc-domain:example.com` or `https://example.com`) plus a Service Account JSON key (or OAuth 2.0 credentials)
-     - Which CMS I want to publish to (Payload CMS, Sanity CMS, WordPress, Outrank-compatible webhook, or Local Markdown)
+     - Which CMS I want to publish to (Payload CMS, Sanity CMS, WordPress, Custom Webhook, or Local Markdown)
    - Run:
      - `outwriter doctor --probe`
      - `outwriter products create --name "<NAME>" --website-url "<URL>"`
@@ -174,7 +174,7 @@ OutWriter includes five built-in publishers under **Integrations & Doctor** (and
 
 - **Payload CMS (`payload`)**: Uploads the WebP cover and inline diagrams directly to Payload's `/api/<media_collection>` endpoint as `multipart/form-data`, rewrites inline diagram URLs in Markdown and HTML, and creates or updates posts by `slug` on `/api/<collection>`. No separate S3 bucket is required.
 - **Sanity CMS (`sanity`)**: Uploads the WebP cover and inline diagrams directly to Sanity's Assets API (`/v2024-01-01/assets/images/<dataset>`), rewrites inline diagram URLs to `https://cdn.sanity.io/images/...`, and upserts the document via `createOrReplace` on `/v2024-01-01/data/mutate/<dataset>`. No separate S3 bucket is required.
-- **Outrank Bearer Webhook (`outrank_webhook`)**: Sends wire-compatible `Authorization: Bearer <token>` + `X-Outrank-Signature` (`HMAC-SHA256`) JSON payloads (`publish_articles` / `update_article`) to any custom Next.js, Payload, or Sanity webhook endpoint. Requires an S3 or Cloudflare R2 bucket in **Settings -> Asset Storage** so remote webhook receivers can fetch public `https://` image URLs.
+- **Custom Bearer Webhook (`webhook`)**: Sends `Authorization: Bearer <token>` JSON payloads (`publish_articles` / `update_article`) to any custom Next.js, Payload, or Sanity webhook endpoint. Requires an S3 or Cloudflare R2 bucket in **Settings -> Asset Storage** so remote webhook receivers can fetch public `https://` image URLs.
 - **WordPress REST API (`wordpress`)**: Uploads media via `/wp-json/wp/v2/media` using an Application Password and creates or updates posts via `/wp-json/wp/v2/posts`.
 - **Local Markdown (`local_markdown`)**: Writes `<slug>.md` with YAML frontmatter plus local `.webp` assets to any local folder (such as an Astro, Next.js MDX, Hugo, or Git-backed blog directory).
 

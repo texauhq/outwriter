@@ -1,6 +1,6 @@
 # Release Signing and Verification
 
-GitHub Actions (`.github/workflows/build.yml`) builds macOS (`aarch64` and `x86_64` `.dmg`), Windows (`x64` `.msi` and `-setup.exe`), and Linux (`amd64` and `arm64` `.deb`) installers on every `v*` tag and attaches them to GitHub Releases.
+GitHub Actions (`.github/workflows/build.yml`) bumps the workspace version and tags a `v*` release when `feat:` or `fix:` commits merge to `main` (or on manual `v*` tags), then builds macOS (`aarch64` and `x86_64` `.dmg`), Windows (`x64` `.msi` and `-setup.exe`), and Linux (`amd64` and `arm64` `.deb`) installers and attaches them to GitHub Releases.
 
 ## What Is Included Out of the Box
 

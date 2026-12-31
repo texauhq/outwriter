@@ -1788,7 +1788,7 @@ mod tests {
             .await;
 
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .and(header("authorization", "Bearer outr_live_secret"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"updated": true})))
             .expect(2)
@@ -1817,9 +1817,9 @@ mod tests {
             id: new_uuid_v7(),
             product_id: product.id.clone(),
             name: "AcmeAPI Website Webhook".to_string(),
-            kind: IntegrationKind::OutrankWebhook,
+            kind: IntegrationKind::Webhook,
             config_json: json!({
-                "endpoint_url": format!("{}/api/outrank", server.uri())
+                "endpoint_url": format!("{}/api/webhook", server.uri())
             })
             .to_string(),
             secret_ref: Some("acmeapi_webhook_tok".to_string()),
@@ -2082,7 +2082,7 @@ mod tests {
         let received = server.received_requests().await.unwrap();
         let webhook_reqs: Vec<_> = received
             .iter()
-            .filter(|r| r.url.path() == "/api/outrank")
+            .filter(|r| r.url.path() == "/api/webhook")
             .collect();
         assert_eq!(webhook_reqs.len(), 2);
 
@@ -2337,9 +2337,9 @@ mod tests {
             id: new_uuid_v7(),
             product_id: acmeapi.id.clone(),
             name: "AcmeAPI Webhook".to_string(),
-            kind: IntegrationKind::OutrankWebhook,
+            kind: IntegrationKind::Webhook,
             config_json: json!({
-                "endpoint_url": format!("{}/api/outrank", server.uri())
+                "endpoint_url": format!("{}/api/webhook", server.uri())
             })
             .to_string(),
             secret_ref: Some("imp_atomic_tok".to_string()),
@@ -2448,7 +2448,7 @@ mod tests {
         // 2. Allow FactAuditor to pass, but return HTTP 400 from webhook -> local `articles` & `article_revisions` stay unmutated!
         cli.reject_facts.store(false, Ordering::SeqCst);
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .respond_with(ResponseTemplate::new(400).set_body_string("receiver temporary reject"))
             .up_to_n_times(1)
             .mount(&server)
@@ -2482,7 +2482,7 @@ mod tests {
 
         // 3. Receiver recovers (HTTP 200) -> retry succeeds cleanly with 1 revision, preserved published_at, and 10/10 portfolio internalLinks!
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
             .expect(1)
             .mount(&server)

@@ -756,7 +756,7 @@ export interface CitationSummaryMatrix {
 }
 
 export type IntegrationKind =
-  | "outrank_webhook"
+  | "webhook"
   | "local_markdown"
   | "wordpress"
   | "sanity"
@@ -2320,9 +2320,9 @@ function buildInitialMockStore(): MockStore {
         id: "int-1",
         product_id: "prod-acmeapi",
         name: "acmeapi-website Production Webhook",
-        kind: "outrank_webhook",
+        kind: "webhook",
         config_json: JSON.stringify({
-          endpoint_url: "https://acmeapi.example/api/outrank",
+          endpoint_url: "https://acmeapi.example/api/webhook",
         }),
         secret_ref: "integration_int-1",
         handles_updates: true,
@@ -3509,8 +3509,8 @@ export const ipc = {
         (i) => i.id === integrationId || (i.product_id === target.product_id && i.is_default)
       ) ?? mockStore.integrations[0];
     return {
-      integration_id: intg?.id ?? "int-mock",
-      integration_kind: intg?.kind ?? "local_markdown",
+      integration_id: intg?.id ?? "int-1",
+      integration_kind: intg?.kind ?? "webhook",
       mode,
       delivered_at: now,
       remote_id: target.id,
@@ -3714,7 +3714,7 @@ export const ipc = {
     }
     return {
       integration_id: integrationId ?? "int-1",
-      integration_kind: "outrank_webhook",
+      integration_kind: "webhook",
       mode: "update",
       delivered_at: now,
       remote_id: taskId,
@@ -3890,9 +3890,9 @@ export const ipc = {
     if (!found) {
       throw new Error(`Integration not found: ${integrationId}`);
     }
-    if (found.kind !== "outrank_webhook") {
+    if (found.kind !== "webhook") {
       throw new Error(
-        "test webhook delivery is only supported for outrank_webhook integrations"
+        "test webhook delivery is only supported for webhook integrations"
       );
     }
     return {

@@ -9,6 +9,22 @@ on:
       - "v*"
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_bump:
+        description: "Release bump mode on main (auto inspects commits since last v* tag)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+          - none
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
   contents: read
@@ -17,9 +33,16 @@ jobs:
   test:
     name: TypeScript, Vitest & Rust Workspace Verification
     runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.plan_release.outputs.should_release }}
+      release_version: ${{ steps.plan_release.outputs.release_version }}
+      release_tag: ${{ steps.plan_release.outputs.release_tag }}
+      push_bump_commit: ${{ steps.plan_release.outputs.push_bump_commit }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install Linux Tauri dependencies
         run: |
@@ -63,6 +86,20 @@ jobs:
       - name: Run Cargo workspace tests
         run: cargo test --workspace
 
+      - name: Run release planner unit tests
+        run: python3 -m unittest scripts/test_release_version.py -v
+
+      - name: Plan release version
+        id: plan_release
+        env:
+          TARGET_REF: ${{ github.ref }}
+          BUMP_OVERRIDE: ${{ inputs.release_bump || 'auto' }}
+        run: |
+          python3 scripts/release_version.py plan \
+            --ref "$TARGET_REF" \
+            --bump-override "$BUMP_OVERRIDE" \
+            --github-output "$GITHUB_OUTPUT"
+
   build-desktop:
     name: Package Desktop (${{ matrix.target }})
     needs: test
@@ -97,6 +134,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Apply planned release version before desktop build
+        if: needs.test.outputs.release_version != ''
+        shell: bash
+        env:
+          PLANNED_VERSION: ${{ needs.test.outputs.release_version }}
+        run: |
+          if python3 -c "import sys" >/dev/null 2>&1; then
+            PY_BIN=python3
+          else
+            PY_BIN=python
+          fi
+          "$PY_BIN" scripts/release_version.py apply "$PLANNED_VERSION"
 
       - name: Install Linux Tauri dependencies
         if: runner.os == 'Linux'
@@ -335,14 +385,58 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release (macOS, Windows & Linux)
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build-desktop
+    if: needs.test.outputs.should_release == 'true'
+    needs: [test, build-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
+      - name: Checkout tested commit for version bump & release tag
+        if: needs.test.outputs.push_bump_commit == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Commit bumped version and push release tag to main
+        if: needs.test.outputs.push_bump_commit == 'true'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.test.outputs.release_version }}
+          RELEASE_TAG: ${{ needs.test.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            TAG_COMMIT=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+            TAG_PARENT=$(git rev-parse "${TAG_COMMIT}~1" 2>/dev/null || true)
+            if [[ "$TAG_PARENT" == "$GITHUB_SHA" || "$TAG_COMMIT" == "$GITHUB_SHA" ]]; then
+              echo "Tag ${RELEASE_TAG} already points to this build commit; skipping duplicate push."
+            else
+              echo "::error::Tag ${RELEASE_TAG} already exists on an unrelated commit (${TAG_COMMIT})."
+              exit 1
+            fi
+          else
+            python3 scripts/release_version.py apply "$RELEASE_VERSION"
+            git config user.name "vicky002"
+            git config user.email "tvicky002@gmail.com"
+            if git diff --quiet -- Cargo.toml Cargo.lock apps/desktop/package.json apps/desktop/src-tauri/tauri.conf.json; then
+              git tag -a "$RELEASE_TAG" -m "OutWriter ${RELEASE_TAG}" "$GITHUB_SHA"
+              git push origin "refs/tags/${RELEASE_TAG}"
+            else
+              git add Cargo.toml Cargo.lock apps/desktop/package.json apps/desktop/src-tauri/tauri.conf.json
+              git commit -m "chore: bump version to ${RELEASE_VERSION} [skip ci]"
+              git tag -a "$RELEASE_TAG" -m "OutWriter ${RELEASE_TAG}"
+              if ! git push --atomic origin HEAD:refs/heads/main "refs/tags/${RELEASE_TAG}"; then
+                echo "Direct main branch push blocked by repository ruleset; tagging verified commit ${GITHUB_SHA}."
+                git tag -f -a "$RELEASE_TAG" -m "OutWriter ${RELEASE_TAG}" "$GITHUB_SHA"
+                git push origin "refs/tags/${RELEASE_TAG}"
+              fi
+            fi
+          fi
+
       - name: Download macOS, Windows & Linux Installer Artifacts
         uses: actions/download-artifact@v4
         with:
@@ -350,6 +444,8 @@ jobs:
 
       - name: Flatten release installers & generate SHA256SUMS.txt
         shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.test.outputs.release_tag }}
         run: |
           set -euo pipefail
           mkdir -p dist-release
@@ -391,7 +487,7 @@ jobs:
           import datetime, json, os
           from pathlib import Path
 
-          tag = os.environ.get("GITHUB_REF_NAME", "v0.1.0")
+          tag = os.environ["RELEASE_TAG"].strip()
           version = tag.lstrip("v")
           repo = os.environ.get("GITHUB_REPOSITORY", "vicky002/outwriter")
           base = f"https://github.com/{repo}/releases/download/{tag}"
@@ -514,6 +610,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tag_name: ${{ needs.test.outputs.release_tag }}
+          name: ${{ needs.test.outputs.release_tag }}
           files: dist-release/*
           body_path: release-notes.md
           generate_release_notes: true

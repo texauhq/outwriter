@@ -356,6 +356,9 @@ export default function OnboardingWizard({
               document_type: "post",
               publish_immediately: true,
               site_blog_url_prefix: null,
+              body_field: "body",
+              body_format: "portable_text",
+              image_block_type: "image",
             })
           : pubKind === "payload"
             ? JSON.stringify({
@@ -966,7 +969,7 @@ export default function OnboardingWizard({
                           ? "Sanity CMS"
                           : next === "wordpress"
                             ? "WordPress Blog"
-                            : "Outrank Webhook"
+                            : "Custom Webhook"
                   );
                 }}
                 className="ow-select mt-1"
@@ -975,7 +978,7 @@ export default function OnboardingWizard({
                 <option value="payload">Payload CMS (REST + Media)</option>
                 <option value="sanity">Sanity CMS (API + CDN)</option>
                 <option value="wordpress">WordPress REST API</option>
-                <option value="outrank_webhook">Outrank Bearer Webhook</option>
+                <option value="webhook">Custom Bearer Webhook</option>
               </select>
             </div>
 

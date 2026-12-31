@@ -9,7 +9,7 @@ use crate::models::{ContentCollection, Integration, IntegrationKind, now_utc_iso
 use crate::publishers::markdown::LocalMarkdownConfig;
 use crate::publishers::payload::PayloadConfig;
 use crate::publishers::sanity::SanityConfig;
-use crate::publishers::webhook::OutrankWebhookConfig;
+use crate::publishers::webhook::WebhookConfig;
 use crate::publishers::wordpress::WordPressConfig;
 use crate::publishers::validate_authenticated_endpoint_url;
 use crate::secrets::Vault;
@@ -116,7 +116,7 @@ register_post_type('{target_collection}', [
                 "Flush permalinks in WordPress Admin -> Settings -> Permalinks.".into(),
             ],
         ),
-        Some(IntegrationKind::OutrankWebhook) => (
+        Some(IntegrationKind::Webhook) => (
             r#"{
   "event_type": "publish_articles",
   "data": {
@@ -226,8 +226,8 @@ pub async fn verify_cms_schema(
                 checked_at,
             })
         }
-        IntegrationKind::OutrankWebhook => {
-            let cfg: OutrankWebhookConfig = serde_json::from_str(&intg.config_json)
+        IntegrationKind::Webhook => {
+            let cfg: WebhookConfig = serde_json::from_str(&intg.config_json)
                 .map_err(|e| EngineError::Validation(format!("invalid webhook config: {e}")))?;
             let target = cms_collection_override
                 .map(str::trim)
@@ -235,7 +235,7 @@ pub async fn verify_cms_schema(
                 .unwrap_or(hub_id.as_str())
                 .to_string();
             let (snippet, instructions) =
-                recommended_schema_for_kind(Some(IntegrationKind::OutrankWebhook), hub_id, &target);
+                recommended_schema_for_kind(Some(IntegrationKind::Webhook), hub_id, &target);
             let url_ok = validate_authenticated_endpoint_url(&cfg.endpoint_url, "webhook endpoint").is_ok();
             let has_token = intg
                 .secret_ref

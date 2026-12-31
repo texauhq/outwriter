@@ -16,13 +16,13 @@ use crate::publishers::{
 use crate::secrets::Vault;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OutrankWebhookConfig {
+pub struct WebhookConfig {
     #[serde(alias = "url", alias = "webhook_url")]
     pub endpoint_url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OutrankArticleDto {
+pub struct WebhookArticleDto {
     pub id: String,
     pub title: String,
     pub content_markdown: String,
@@ -35,7 +35,7 @@ pub struct OutrankArticleDto {
     pub tags: Vec<String>,
 }
 
-impl OutrankArticleDto {
+impl WebhookArticleDto {
     pub fn from_article(article: &Article) -> Result<Self, EngineError> {
         let tags: Vec<String> = if article.tags_json.trim().is_empty() {
             Vec::new()
@@ -77,7 +77,7 @@ struct PublishArticlesEnvelope {
 
 #[derive(Debug, Clone, Serialize)]
 struct PublishArticlesData {
-    articles: Vec<OutrankArticleDto>,
+    articles: Vec<WebhookArticleDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,7 +89,7 @@ struct UpdateArticleEnvelope {
 
 #[derive(Debug, Clone, Serialize)]
 struct UpdateArticleData {
-    article: OutrankArticleDto,
+    article: WebhookArticleDto,
 }
 
 pub fn retry_backoff_schedule(base: Duration) -> [Duration; 3] {
@@ -171,14 +171,14 @@ pub fn validate_article_public_assets(article: &Article) -> Result<(), EngineErr
 }
 
 #[derive(Clone)]
-pub struct OutrankWebhookPublisher {
+pub struct WebhookPublisher {
     vault: Arc<Vault>,
     client: reqwest::Client,
     retry_base_delay: Duration,
     request_timeout: Duration,
 }
 
-impl OutrankWebhookPublisher {
+impl WebhookPublisher {
     pub fn new(vault: Arc<Vault>) -> Self {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
@@ -212,24 +212,24 @@ impl OutrankWebhookPublisher {
         &self,
         integration: &Integration,
     ) -> Result<(url::Url, String), EngineError> {
-        if integration.kind != IntegrationKind::OutrankWebhook {
+        if integration.kind != IntegrationKind::Webhook {
             return Err(EngineError::Validation(format!(
-                "expected outrank_webhook integration kind, got {}",
+                "expected webhook integration kind, got {}",
                 integration.kind.as_str()
             )));
         }
 
-        let cfg: OutrankWebhookConfig =
+        let cfg: WebhookConfig =
             serde_json::from_str(&integration.config_json).map_err(|e| {
                 EngineError::Validation(format!(
-                    "invalid OutrankWebhookConfig JSON on integration '{}': {e}",
+                    "invalid WebhookConfig JSON on integration '{}': {e}",
                     integration.name
                 ))
             })?;
 
         let endpoint = validate_authenticated_endpoint_url(
             &cfg.endpoint_url,
-            "Outrank webhook endpoint_url",
+            "Webhook endpoint_url",
         )?;
 
         let secret_ref = integration
@@ -239,21 +239,21 @@ impl OutrankWebhookPublisher {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 EngineError::Validation(format!(
-                    "Outrank webhook integration '{}' is missing secret_ref",
+                    "Webhook integration '{}' is missing secret_ref",
                     integration.name
                 ))
             })?;
 
         let raw_token = self.vault.get_secret(secret_ref)?.ok_or_else(|| {
             EngineError::NotFound(format!(
-                "Outrank webhook bearer token not found in Vault for key '{secret_ref}'"
+                "Webhook bearer token not found in Vault for key '{secret_ref}'"
             ))
         })?;
 
         let token = raw_token.trim().to_string();
         if token.is_empty() || token.contains('\r') || token.contains('\n') {
             return Err(EngineError::Validation(
-                "Outrank webhook bearer token must be non-empty and single-line".to_string(),
+                "Webhook bearer token must be non-empty and single-line".to_string(),
             ));
         }
 
@@ -309,7 +309,7 @@ impl OutrankWebhookPublisher {
 
                         return Ok(PublishReceipt {
                             integration_id: integration.id.clone(),
-                            integration_kind: IntegrationKind::OutrankWebhook,
+                            integration_kind: IntegrationKind::Webhook,
                             mode,
                             delivered_at: timestamp,
                             remote_id,
@@ -317,7 +317,7 @@ impl OutrankWebhookPublisher {
                             status_code: Some(status.as_u16()),
                             local_paths: Vec::new(),
                             message: format!(
-                                "Outrank webhook ({}) delivered with HTTP {}",
+                                "Webhook ({}) delivered with HTTP {}",
                                 mode.as_str(),
                                 status.as_u16()
                             ),
@@ -333,7 +333,7 @@ impl OutrankWebhookPublisher {
                     }
 
                     return Err(EngineError::External(format!(
-                        "Outrank webhook delivery failed with HTTP {status}: {body_snippet}"
+                        "Webhook delivery failed with HTTP {status}: {body_snippet}"
                     )));
                 }
                 Err(err) => {
@@ -344,7 +344,7 @@ impl OutrankWebhookPublisher {
                     }
 
                     return Err(EngineError::External(format!(
-                        "Outrank webhook request failed after {} attempt(s): {err}",
+                        "Webhook request failed after {} attempt(s): {err}",
                         attempt + 1
                     )));
                 }
@@ -352,7 +352,7 @@ impl OutrankWebhookPublisher {
         }
 
         Err(EngineError::External(
-            "Outrank webhook exhausted all retry attempts".to_string(),
+            "Webhook exhausted all retry attempts".to_string(),
         ))
     }
 
@@ -371,7 +371,7 @@ impl OutrankWebhookPublisher {
         let mut dtos = Vec::with_capacity(articles.len());
         for article in articles {
             validate_article_public_assets(article)?;
-            dtos.push(OutrankArticleDto::from_article(article)?);
+            dtos.push(WebhookArticleDto::from_article(article)?);
         }
 
         let timestamp = now_utc_iso();
@@ -395,7 +395,7 @@ impl OutrankWebhookPublisher {
 }
 
 #[async_trait]
-impl Publisher for OutrankWebhookPublisher {
+impl Publisher for WebhookPublisher {
     async fn publish(
         &self,
         article: &Article,
@@ -422,7 +422,7 @@ impl Publisher for OutrankWebhookPublisher {
 
                 let (endpoint, token) = self.resolve_endpoint_and_token(integration)?;
                 validate_article_public_assets(article)?;
-                let dto = OutrankArticleDto::from_article(article)?;
+                let dto = WebhookArticleDto::from_article(article)?;
 
                 let timestamp = now_utc_iso();
                 let envelope = UpdateArticleEnvelope {
@@ -475,8 +475,8 @@ mod tests {
         Integration {
             id: new_uuid_v7(),
             product_id: new_uuid_v7(),
-            name: "AcmeAPI Outrank Webhook".to_string(),
-            kind: IntegrationKind::OutrankWebhook,
+            name: "AcmeAPI Custom Webhook".to_string(),
+            kind: IntegrationKind::Webhook,
             config_json: serde_json::json!({ "endpoint_url": endpoint_url }).to_string(),
             secret_ref: Some(secret_ref.to_string()),
             handles_updates,
@@ -521,13 +521,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn outrank_webhook_matches_verbatim_publish_and_update_envelopes_and_bearer_auth() {
+    async fn webhook_matches_verbatim_publish_and_update_envelopes_and_bearer_auth() {
         let server = MockServer::start().await;
         let tmp = tempfile::tempdir().unwrap();
-        let vault = test_vault(&tmp, "outrank_secret", "test_secret_token");
+        let vault = test_vault(&tmp, "webhook_secret", "test_secret_token");
 
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .and(header("authorization", "Bearer test_secret_token"))
             .and(header("content-type", "application/json"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -537,9 +537,9 @@ mod tests {
             .mount(&server)
             .await;
 
-        let endpoint = format!("{}/api/outrank", server.uri());
-        let integration = webhook_integration(&endpoint, "outrank_secret", true);
-        let publisher = OutrankWebhookPublisher::new(vault.clone());
+        let endpoint = format!("{}/api/webhook", server.uri());
+        let integration = webhook_integration(&endpoint, "webhook_secret", true);
+        let publisher = WebhookPublisher::new(vault.clone());
         let article = sample_article();
 
         // 1. PublishMode::Create -> publish_articles array envelope
@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(upd_obj["slug"], "contact-enrichment-api");
 
         // 3. When `handles_updates == false`, `PublishMode::Update` must fail validation before sending
-        let create_only_int = webhook_integration(&endpoint, "outrank_secret", false);
+        let create_only_int = webhook_integration(&endpoint, "webhook_secret", false);
         let err = publisher
             .publish(&updated_article, &create_only_int, PublishMode::Update)
             .await
@@ -655,7 +655,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn outrank_webhook_retries_5xx_with_1s_2s_4s_exponential_backoff_and_stops_on_401() {
+    async fn webhook_retries_5xx_with_1s_2s_4s_exponential_backoff_and_stops_on_401() {
         // Verify default backoff schedule matches Spec 6.1 verbatim: 1s, 2s, 4s
         assert_eq!(
             retry_backoff_schedule(Duration::from_secs(1)),
@@ -668,7 +668,7 @@ mod tests {
 
         let server = MockServer::start().await;
         let tmp = tempfile::tempdir().unwrap();
-        let vault = test_vault(&tmp, "outrank_secret", "retry_token");
+        let vault = test_vault(&tmp, "webhook_secret", "retry_token");
 
         // Case 1: 502, 503, 500 -> 200 on 4th attempt (3 retries: 1x + 2x + 4x = 7x base)
         let calls = Arc::new(AtomicUsize::new(0));
@@ -682,10 +682,10 @@ mod tests {
             .await;
 
         let base = Duration::from_millis(20);
-        let publisher = OutrankWebhookPublisher::new(vault.clone()).with_retry_base_delay(base);
+        let publisher = WebhookPublisher::new(vault.clone()).with_retry_base_delay(base);
         let integration = webhook_integration(
             &format!("{}/api/retry-ok", server.uri()),
-            "outrank_secret",
+            "webhook_secret",
             true,
         );
         let article = sample_article();
@@ -717,7 +717,7 @@ mod tests {
 
         let bad_auth_int = webhook_integration(
             &format!("{}/api/auth-fail", server.uri()),
-            "outrank_secret",
+            "webhook_secret",
             true,
         );
         let err = publisher
@@ -739,10 +739,10 @@ mod tests {
             .await;
 
         let fast_pub =
-            OutrankWebhookPublisher::new(vault).with_retry_base_delay(Duration::from_millis(2));
+            WebhookPublisher::new(vault).with_retry_base_delay(Duration::from_millis(2));
         let fail_int = webhook_integration(
             &format!("{}/api/always-503", server.uri()),
-            "outrank_secret",
+            "webhook_secret",
             true,
         );
         let err_503 = fast_pub
@@ -754,23 +754,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn outrank_webhook_rejects_private_http_and_ssrf_image_urls_before_dispatch() {
+    async fn webhook_rejects_private_http_and_ssrf_image_urls_before_dispatch() {
         let server = MockServer::start().await;
         let tmp = tempfile::tempdir().unwrap();
-        let vault = test_vault(&tmp, "outrank_secret", "ssrf_token");
+        let vault = test_vault(&tmp, "webhook_secret", "ssrf_token");
 
         Mock::given(method("POST"))
-            .and(path("/api/outrank"))
+            .and(path("/api/webhook"))
             .respond_with(ResponseTemplate::new(200))
             .mount(&server)
             .await;
 
         let integration = webhook_integration(
-            &format!("{}/api/outrank", server.uri()),
-            "outrank_secret",
+            &format!("{}/api/webhook", server.uri()),
+            "webhook_secret",
             true,
         );
-        let publisher = OutrankWebhookPublisher::new(vault);
+        let publisher = WebhookPublisher::new(vault);
 
         // 1. Plain HTTP cover `image_url`
         let mut bad_cover_http = sample_article();
@@ -876,8 +876,8 @@ mod tests {
 
         // 7. Non-loopback plaintext `http://` webhook endpoint is rejected before leaking Bearer token
         let remote_http_int = webhook_integration(
-            "http://acmeapi.example/api/outrank",
-            "outrank_secret",
+            "http://acmeapi.example/api/webhook",
+            "webhook_secret",
             true,
         );
         let http_err = publisher
@@ -892,29 +892,29 @@ mod tests {
         // HTTPS remote endpoint and loopback HTTP endpoints pass transport validation
         assert!(
             validate_authenticated_endpoint_url(
-                "https://acmeapi.example/api/outrank",
-                "Outrank webhook endpoint_url"
+                "https://acmeapi.example/api/webhook",
+                "Webhook endpoint_url"
             )
             .is_ok()
         );
         assert!(
             validate_authenticated_endpoint_url(
-                "http://127.0.0.1:8787/api/outrank",
-                "Outrank webhook endpoint_url"
+                "http://127.0.0.1:8787/api/webhook",
+                "Webhook endpoint_url"
             )
             .is_ok()
         );
         assert!(
             validate_authenticated_endpoint_url(
-                "http://localhost:8787/api/outrank",
-                "Outrank webhook endpoint_url"
+                "http://localhost:8787/api/webhook",
+                "Webhook endpoint_url"
             )
             .is_ok()
         );
         assert!(
             validate_authenticated_endpoint_url(
-                "http://[::1]:8787/api/outrank",
-                "Outrank webhook endpoint_url"
+                "http://[::1]:8787/api/webhook",
+                "Webhook endpoint_url"
             )
             .is_ok()
         );
