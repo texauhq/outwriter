@@ -576,6 +576,7 @@ mod tests {
             brand_color: "#4a3fd6".into(),
             brand_name: "AcmeAPI".into(),
             artwork_svg: Some(namespaced_svg.into()),
+            logo: None,
         })
         .expect("sanitized namespaced SVG must render cleanly in resvg");
         assert_eq!((rendered.width, rendered.height), (2400, 1260));

@@ -788,6 +788,7 @@ pub struct ArticlePipeline {
     image_provider: Arc<dyn ImageProvider>,
     asset_store: Arc<dyn AssetStore>,
     asset_store_overridden: bool,
+    assets_dir: Option<std::path::PathBuf>,
 }
 
 impl ArticlePipeline {
@@ -806,7 +807,13 @@ impl ArticlePipeline {
             image_provider,
             asset_store,
             asset_store_overridden,
+            assets_dir: None,
         }
+    }
+
+    pub fn with_assets_dir(mut self, assets_dir: Option<std::path::PathBuf>) -> Self {
+        self.assets_dir = assets_dir;
+        self
     }
 
     pub fn pool(&self) -> &SqlitePool {
@@ -1661,6 +1668,10 @@ impl ArticlePipeline {
         let product_design_tokens = BrandDesignTokens::from_product(product);
         let product_design_md =
             (!product.design_md.trim().is_empty()).then(|| product.design_md.clone());
+        let is_dark_cover = matches!(cover_style, CoverStyle::Signature | CoverStyle::Blueprint);
+        let brand_logo = self.assets_dir.as_deref().and_then(|dir| {
+            crate::visuals::load_product_brand_logo(dir, product, is_dark_cover)
+        });
 
         let cover_visual = self
             .image_provider
@@ -1674,6 +1685,7 @@ impl ArticlePipeline {
                 artwork_svg_override: preset_artwork_svg,
                 design_md: product_design_md,
                 design_tokens: product_design_tokens.clone(),
+                logo: brand_logo,
             })
             .await?;
 

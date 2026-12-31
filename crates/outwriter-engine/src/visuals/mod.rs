@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::EngineError;
 
 pub use covers::{
-    CoverSpec, CoverStyle, compose_cover_svg, compose_cover_svg_with_tokens,
+    BrandLogoAsset, CoverSpec, CoverStyle, LogoFormat, compose_cover_svg,
+    compose_cover_svg_with_tokens, load_product_brand_logo, rasterize_logo_to_dynamic_image,
     render_cover_png_and_webp, render_cover_png_and_webp_with_tokens,
 };
 pub use design_system::{
@@ -68,6 +69,11 @@ pub fn bundled_fontdb() -> Arc<usvg::fontdb::Database> {
 }
 
 pub fn render_svg_to_visual(svg: &str, scale: f32) -> Result<RenderedVisual, EngineError> {
+    let dyn_img = render_svg_to_dynamic_image(svg, scale)?;
+    encode_dynamic_image(dyn_img, svg.to_string())
+}
+
+pub fn render_svg_to_dynamic_image(svg: &str, scale: f32) -> Result<DynamicImage, EngineError> {
     if !scale.is_finite() || scale <= 0.0 || scale > 8.0 {
         return Err(EngineError::Validation(format!(
             "invalid SVG raster scale: {scale}"
@@ -106,18 +112,10 @@ pub fn render_svg_to_visual(svg: &str, scale: f32) -> Result<RenderedVisual, Eng
     let rgba_img = RgbaImage::from_raw(width, height, straight_rgba).ok_or_else(|| {
         EngineError::Validation("failed to construct RGBA image buffer".to_string())
     })?;
-    let dyn_img = DynamicImage::ImageRgba8(rgba_img);
-    encode_dynamic_image(dyn_img, svg.to_string())
+    Ok(DynamicImage::ImageRgba8(rgba_img))
 }
 
-pub(crate) fn decode_and_transcode_visual(raw_bytes: &[u8]) -> Result<RenderedVisual, EngineError> {
-    let dyn_img = image::load_from_memory(raw_bytes).map_err(|e| {
-        EngineError::External(format!("failed to decode external image payload: {e}"))
-    })?;
-    encode_dynamic_image(dyn_img, String::new())
-}
-
-fn encode_dynamic_image(
+pub(crate) fn encode_dynamic_image(
     dyn_img: DynamicImage,
     svg: String,
 ) -> Result<RenderedVisual, EngineError> {
