@@ -31,6 +31,7 @@ import {
   parseFactAuditFailClosed,
   parseSlopLintFailClosed,
 } from "../lib/ipc";
+import BusinessFactsReviewModal from "../components/BusinessFactsReviewModal";
 
 interface ArticleEditorViewProps {
   product: Product;
@@ -438,6 +439,8 @@ export default function ArticleEditorView({
   const [toast, setToast] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
+  const [reauditing, setReauditing] = useState<boolean>(false);
+  const [showFactModal, setShowFactModal] = useState<boolean>(false);
   const [localCoverDataUrl, setLocalCoverDataUrl] = useState<string | null>(
     null
   );
@@ -748,8 +751,13 @@ export default function ArticleEditorView({
         !savedFact.passed ||
         !savedSlop.passed
       ) {
+        if (!savedFact.passed) {
+          setShowFactModal(true);
+        }
         setErrorMessage(
-          "Cannot publish article: resolve all Business Knowledge fact-audit and no-ai-slop violations before publishing."
+          !savedFact.passed && savedSlop.passed
+            ? "Business Knowledge fact-audit violations need review before publishing. Review them in the popup or Force Push."
+            : "Cannot publish article: resolve all Business Knowledge fact-audit and no-ai-slop violations before publishing."
         );
         return;
       }
@@ -760,9 +768,34 @@ export default function ArticleEditorView({
       setArticle(refreshed);
       setToast(receipt.message);
     } catch (err) {
-      setErrorMessage(formatError(err));
+      const msg = formatError(err);
+      setErrorMessage(msg);
+      if (msg.toLowerCase().includes("fact")) {
+        setShowFactModal(true);
+      }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleReauditFacts = async () => {
+    if (!article) return;
+    setReauditing(true);
+    setErrorMessage(null);
+    try {
+      const updated = await ipc.reauditArticleFacts(article.id);
+      setArticle(updated);
+      const parsed = parseFactAuditFailClosed(updated.fact_audit_json);
+      setFactReport(parsed);
+      setToast(
+        parsed.passed
+          ? "Fact audit passed. Article is ready to publish."
+          : `Fact audit found ${parsed.violations.length} violation(s).`
+      );
+    } catch (err) {
+      setErrorMessage(formatError(err));
+    } finally {
+      setReauditing(false);
     }
   };
 
@@ -814,7 +847,13 @@ export default function ArticleEditorView({
               <span className="text-[#4a3fd6]">{article.keyword}</span>
             </div>
             <div className="text-[11px] text-slate-500">
-              Status: <span className="font-mono">{article.status}</span> ·{" "}
+              Status: <span className="font-mono">{article.status}</span>
+              {article.force_published && (
+                <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                  Force Pushed
+                </span>
+              )}{" "}
+              ·{" "}
               {(scoreReport?.word_count ?? article.word_count).toLocaleString()}{" "}
               words
             </div>
@@ -1282,20 +1321,44 @@ export default function ArticleEditorView({
 
           {/* Cross-Model Fact Audit Panel */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900">
                 Business Knowledge Audit
               </h2>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                  factReport.passed
-                    ? "bg-emerald-50 text-emerald-700"
-                    : "bg-amber-50 text-amber-800"
-                }`}
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    factReport.passed
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-amber-50 text-amber-800"
+                  }`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {factReport.passed ? "Verified" : "Needs Fix"}
+                </span>
+              </div>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={reauditing}
+                onClick={() => void handleReauditFacts()}
+                className="ow-btn-secondary py-1 text-[11px]"
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {factReport.passed ? "Verified" : "Needs Fix"}
-              </span>
+                <RefreshCw
+                  className={`h-3 w-3 ${reauditing ? "animate-spin" : ""}`}
+                />
+                {reauditing ? "Re-auditing..." : "Re-run Fact Audit"}
+              </button>
+              {!factReport.passed && (
+                <button
+                  type="button"
+                  onClick={() => setShowFactModal(true)}
+                  className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+                >
+                  Review &amp; Force Push
+                </button>
+              )}
             </div>
 
             {factReport.violations.length === 0 ? (
@@ -1324,6 +1387,23 @@ export default function ArticleEditorView({
           </div>
         </div>
       </div>
+
+      <BusinessFactsReviewModal
+        open={showFactModal}
+        productName={product.name}
+        articles={article && !factReport.passed ? [article] : []}
+        onClose={() => setShowFactModal(false)}
+        onOpenEditor={() => setShowFactModal(false)}
+        onArticleUpdated={(updated) => {
+          setArticle(updated);
+          setFactReport(parseFactAuditFailClosed(updated.fact_audit_json));
+        }}
+        onPublished={(updated, message) => {
+          setArticle(updated);
+          setFactReport(parseFactAuditFailClosed(updated.fact_audit_json));
+          setToast(message);
+        }}
+      />
     </div>
   );
 }

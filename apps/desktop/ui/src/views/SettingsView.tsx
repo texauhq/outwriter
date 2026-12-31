@@ -73,6 +73,11 @@ export default function SettingsView({
   // GSC form
   const [gscProp, setGscProp] = useState<string>("");
   const [gscMode, setGscMode] = useState<GscAuthMode>("service_account");
+
+  // Brand logo previews
+  const [logoLightPreview, setLogoLightPreview] = useState<string | null>(null);
+  const [logoDarkPreview, setLogoDarkPreview] = useState<string | null>(null);
+  const [logoBusy, setLogoBusy] = useState<"light" | "dark" | null>(null);
   const [gscEmail, setGscEmail] = useState<string>("");
   const [gscCredsJson, setGscCredsJson] = useState<string>("");
   const [syncingGsc, setSyncingGsc] = useState<boolean>(false);
@@ -143,6 +148,83 @@ export default function SettingsView({
   useEffect(() => {
     void loadRelations();
   }, [loadRelations]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadPreviews = async () => {
+      try {
+        const [lightUrl, darkUrl] = await Promise.all([
+          draft.logo_light_path
+            ? ipc.readLocalAssetDataUrl(draft.logo_light_path)
+            : Promise.resolve(null),
+          draft.logo_dark_path
+            ? ipc.readLocalAssetDataUrl(draft.logo_dark_path)
+            : Promise.resolve(null),
+        ]);
+        if (!cancelled) {
+          setLogoLightPreview(lightUrl);
+          setLogoDarkPreview(darkUrl);
+        }
+      } catch {
+        if (!cancelled) {
+          setLogoLightPreview(null);
+          setLogoDarkPreview(null);
+        }
+      }
+    };
+    void loadPreviews();
+    return () => {
+      cancelled = true;
+    };
+  }, [draft.logo_light_path, draft.logo_dark_path]);
+
+  const handleUploadLogo = (variant: "light" | "dark", file: File) => {
+    setLogoBusy(variant);
+    setErrorMessage(null);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const updated = await ipc.uploadProductLogo(
+          product.id,
+          variant,
+          file.name,
+          result
+        );
+        setDraft(updated);
+        onProductSaved(updated);
+        setToast(
+          `Uploaded ${variant === "light" ? "primary" : "dark-background"} brand logo.`
+        );
+      } catch (err) {
+        setErrorMessage(formatError(err));
+      } finally {
+        setLogoBusy(null);
+      }
+    };
+    reader.onerror = () => {
+      setLogoBusy(null);
+      setErrorMessage("Failed to read selected logo file.");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDeleteLogo = async (variant: "light" | "dark") => {
+    setLogoBusy(variant);
+    setErrorMessage(null);
+    try {
+      const updated = await ipc.deleteProductLogo(product.id, variant);
+      setDraft(updated);
+      onProductSaved(updated);
+      setToast(
+        `Removed ${variant === "light" ? "primary" : "dark-background"} brand logo.`
+      );
+    } catch (err) {
+      setErrorMessage(formatError(err));
+    } finally {
+      setLogoBusy(null);
+    }
+  };
 
   const publishDays: string[] = (() => {
     try {
@@ -929,6 +1011,113 @@ export default function SettingsView({
                 with any model, or use <strong>ChatGPT / OpenAI</strong> or{" "}
                 <strong>Google Antigravity / Gemini</strong> when you want raster AI artwork.
               </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-900">
+                    Brand Logo for Covers
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Composited deterministically onto all generated blog covers
+                    (SVG, PNG, or WebP).
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {(
+                  [
+                    {
+                      variant: "light" as const,
+                      label: "Primary Logo (Light Covers)",
+                      path: draft.logo_light_path,
+                      preview: logoLightPreview,
+                      bgClass: "bg-white border-slate-200",
+                    },
+                    {
+                      variant: "dark" as const,
+                      label: "Dark-Background Logo (Optional)",
+                      path: draft.logo_dark_path,
+                      preview: logoDarkPreview,
+                      bgClass: "bg-slate-900 border-slate-700",
+                    },
+                  ] as const
+                ).map((slot) => (
+                  <div
+                    key={slot.variant}
+                    className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2"
+                  >
+                    <div className="text-[11px] font-medium text-slate-700">
+                      {slot.label}
+                    </div>
+                    <div
+                      className={`flex h-12 items-center justify-center rounded border px-2 ${slot.bgClass}`}
+                    >
+                      {slot.preview ? (
+                        <img
+                          src={slot.preview}
+                          alt={`${slot.label} preview`}
+                          className="max-h-9 max-w-full object-contain"
+                        />
+                      ) : (
+                        <span className="text-[10px] text-slate-400">
+                          {slot.path ? "Preview loading..." : "No logo uploaded"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="ow-btn-secondary cursor-pointer py-1 text-[11px]">
+                        <Upload className="h-3 w-3" />
+                        {logoBusy === slot.variant
+                          ? "Uploading..."
+                          : slot.path
+                            ? "Replace"
+                            : "Upload"}
+                        <input
+                          type="file"
+                          accept=".svg,.png,.webp,image/svg+xml,image/png,image/webp"
+                          aria-label={slot.label}
+                          disabled={logoBusy !== null}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              handleUploadLogo(slot.variant, file);
+                            }
+                            e.target.value = "";
+                          }}
+                          className="sr-only"
+                        />
+                      </label>
+                      {slot.path && (
+                        <button
+                          type="button"
+                          disabled={logoBusy !== null}
+                          onClick={() => void handleDeleteLogo(slot.variant)}
+                          aria-label={`Remove ${slot.label}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={draft.logo_has_wordmark}
+                  onChange={(e) =>
+                    setDraft({ ...draft, logo_has_wordmark: e.target.checked })
+                  }
+                  className="rounded border-slate-300"
+                />
+                Logo already includes company name (omit duplicate brand text on covers)
+              </label>
             </div>
 
             <div className="space-y-2 pt-1 text-xs">

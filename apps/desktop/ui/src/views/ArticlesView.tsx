@@ -105,6 +105,7 @@ export default function ArticlesView({
               ["all", "All"],
               ["published", "Published"],
               ["ready", "Ready"],
+              ["human_review", "Human Review"],
               ["draft", "Draft"],
               ["publish_failed", "Failed"],
             ] as const
@@ -156,9 +157,11 @@ export default function ArticlesView({
                     ? "bg-emerald-100 text-emerald-800"
                     : art.status === "ready"
                       ? "bg-indigo-100 text-[#4a3fd6]"
-                      : art.status === "publish_failed"
-                        ? "bg-rose-100 text-rose-800"
-                        : "bg-slate-100 text-slate-700";
+                      : art.status === "human_review"
+                        ? "bg-amber-100 text-amber-800"
+                        : art.status === "publish_failed"
+                          ? "bg-rose-100 text-rose-800"
+                          : "bg-slate-100 text-slate-700";
 
                 return (
                   <tr key={art.id} className="hover:bg-slate-50/70">
@@ -186,11 +189,26 @@ export default function ArticlesView({
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusClass}`}
-                      >
-                        {art.status}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusClass}`}
+                        >
+                          {art.status === "human_review"
+                            ? "Human Review"
+                            : art.status}
+                        </span>
+                        {art.force_published && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Force Pushed
+                          </span>
+                        )}
+                        {art.content_collection &&
+                          art.content_collection !== "blog" && (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                              {art.content_collection}
+                            </span>
+                          )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-slate-700">
                       {art.word_count.toLocaleString()}

@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Upload,
   Webhook,
   XCircle,
 } from "lucide-react";
@@ -162,6 +163,7 @@ export default function OnboardingWizard({
   const [pubSecret, setPubSecret] = useState<string>("");
   const [pubWpUser, setPubWpUser] = useState<string>("");
   const [savingPub, setSavingPub] = useState<boolean>(false);
+  const [uploadingLogo, setUploadingLogo] = useState<boolean>(false);
 
   // Step 4: GSC (Optional)
   const [gscMode, setGscMode] = useState<GscAuthMode>("service_account");
@@ -1064,6 +1066,69 @@ export default function OnboardingWizard({
             </div>
           )}
 
+          {createdProduct && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium text-slate-800">
+                    Brand Logo for Covers (Optional)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Upload your SVG, PNG, or WebP logo to stamp onto generated covers.
+                  </div>
+                </div>
+                <label className="ow-btn-secondary cursor-pointer py-1 text-[11px]">
+                  <Upload className="h-3 w-3" />
+                  {uploadingLogo
+                    ? "Uploading..."
+                    : createdProduct.logo_light_path
+                      ? "Logo Uploaded"
+                      : "Upload Logo"}
+                  <input
+                    type="file"
+                    accept=".svg,.png,.webp,image/svg+xml,image/png,image/webp"
+                    aria-label="Brand Logo for Covers"
+                    disabled={uploadingLogo}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file || !createdProduct) return;
+                      setUploadingLogo(true);
+                      setErrorMessage(null);
+                      const reader = new FileReader();
+                      reader.onload = async () => {
+                        try {
+                          const dataUrl =
+                            typeof reader.result === "string"
+                              ? reader.result
+                              : "";
+                          const updated = await ipc.uploadProductLogo(
+                            createdProduct.id,
+                            "light",
+                            file.name,
+                            dataUrl
+                          );
+                          setCreatedProduct(updated);
+                          onProductCreated(updated);
+                        } catch (err) {
+                          setErrorMessage(formatError(err));
+                        } finally {
+                          setUploadingLogo(false);
+                        }
+                      };
+                      reader.onerror = () => {
+                        setUploadingLogo(false);
+                        setErrorMessage("Failed to read logo file.");
+                      };
+                      reader.readAsDataURL(file);
+                      e.target.value = "";
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between pt-2">
             <button
               type="button"
@@ -1173,6 +1238,69 @@ export default function OnboardingWizard({
                 placeholder='{"type":"service_account","client_email":"...","private_key":"..."}'
                 className="ow-textarea mt-1 font-mono text-xs"
               />
+            </div>
+          )}
+
+          {createdProduct && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium text-slate-800">
+                    Brand Logo for Covers (Optional)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Upload your SVG, PNG, or WebP logo to stamp onto generated covers.
+                  </div>
+                </div>
+                <label className="ow-btn-secondary cursor-pointer py-1 text-[11px]">
+                  <Upload className="h-3 w-3" />
+                  {uploadingLogo
+                    ? "Uploading..."
+                    : createdProduct.logo_light_path
+                      ? "Logo Uploaded"
+                      : "Upload Logo"}
+                  <input
+                    type="file"
+                    accept=".svg,.png,.webp,image/svg+xml,image/png,image/webp"
+                    aria-label="Brand Logo for Covers"
+                    disabled={uploadingLogo}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file || !createdProduct) return;
+                      setUploadingLogo(true);
+                      setErrorMessage(null);
+                      const reader = new FileReader();
+                      reader.onload = async () => {
+                        try {
+                          const dataUrl =
+                            typeof reader.result === "string"
+                              ? reader.result
+                              : "";
+                          const updated = await ipc.uploadProductLogo(
+                            createdProduct.id,
+                            "light",
+                            file.name,
+                            dataUrl
+                          );
+                          setCreatedProduct(updated);
+                          onProductCreated(updated);
+                        } catch (err) {
+                          setErrorMessage(formatError(err));
+                        } finally {
+                          setUploadingLogo(false);
+                        }
+                      };
+                      reader.onerror = () => {
+                        setUploadingLogo(false);
+                        setErrorMessage("Failed to read logo file.");
+                      };
+                      reader.readAsDataURL(file);
+                      e.target.value = "";
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
             </div>
           )}
 

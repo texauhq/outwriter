@@ -1,12 +1,20 @@
-import React, { Component, useCallback, useEffect, useState } from "react";
+import React, {
+  Component,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Activity,
+  AlertTriangle,
   BookOpen,
   Calendar,
   Download,
   FileText,
   Home,
   Layers,
+  LayoutGrid,
   MessageSquareQuote,
   Plus,
   Settings,
@@ -36,11 +44,13 @@ import KnowledgeView from "./views/KnowledgeView";
 import OnboardingWizard from "./views/OnboardingWizard";
 import PlannerView from "./views/PlannerView";
 import SettingsView, { SettingsTab } from "./views/SettingsView";
+import BusinessFactsReviewModal from "./components/BusinessFactsReviewModal";
 
 export type NavView =
   | "home"
   | "knowledge"
   | "planner"
+  | "scalable"
   | "improvements"
   | "articles"
   | "editor"
@@ -164,6 +174,10 @@ export default function App(): React.ReactElement {
   const [modalError, setModalError] = useState<string | null>(null);
   const [creatingProd, setCreatingProd] = useState<boolean>(false);
 
+  const [blockedArticles, setBlockedArticles] = useState<Article[]>([]);
+  const [showBlockedModal, setShowBlockedModal] = useState<boolean>(false);
+  const seenBlockedIdsRef = useRef<Set<string>>(new Set());
+
   const loadWorkspaceShell = useCallback(async () => {
     setLoading(true);
     setShellError(null);
@@ -250,6 +264,66 @@ export default function App(): React.ReactElement {
   const activeProduct =
     products.find((p) => p.id === activeProductId) ?? products[0] ?? null;
 
+  const refreshBlockedArticles = useCallback(
+    async (productId: string, openOnNew: boolean) => {
+      try {
+        const list = await ipc.listArticles(productId);
+        const blocked = list.filter((art) => {
+          if (art.force_published || art.status === "published") return false;
+          try {
+            const parsed = JSON.parse(art.fact_audit_json) as {
+              passed?: boolean;
+            };
+            return parsed.passed === false;
+          } catch {
+            return true;
+          }
+        });
+        setBlockedArticles(blocked);
+        if (openOnNew && blocked.length > 0) {
+          const hasUnseen = blocked.some(
+            (art) => !seenBlockedIdsRef.current.has(art.id)
+          );
+          if (hasUnseen) {
+            blocked.forEach((art) => seenBlockedIdsRef.current.add(art.id));
+            setShowBlockedModal(true);
+          }
+        }
+      } catch {
+        // Non-fatal: workspace views handle their own errors
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    seenBlockedIdsRef.current.clear();
+    if (!activeProduct?.id) {
+      setBlockedArticles([]);
+      return;
+    }
+    void refreshBlockedArticles(activeProduct.id, true);
+  }, [activeProduct?.id, refreshBlockedArticles]);
+
+  useEffect(() => {
+    let cleanupTick: (() => void) | undefined;
+    void subscribeDesktopEvent("scheduler:tick", (summary) => {
+      if (!activeProduct?.id) return;
+      const hasBlocked =
+        (summary.blocked_article_ids?.length ?? 0) > 0 ||
+        summary.articles_generated > 0 ||
+        summary.articles_published > 0;
+      if (hasBlocked) {
+        void refreshBlockedArticles(activeProduct.id, true);
+      }
+    }).then((fn) => {
+      cleanupTick = fn;
+    });
+    return () => {
+      cleanupTick?.();
+    };
+  }, [activeProduct?.id, refreshBlockedArticles]);
+
   const handleOpenArticle = (article: Article | string) => {
     const id = typeof article === "string" ? article : article.id;
     setEditingArticleId(id);
@@ -330,9 +404,14 @@ export default function App(): React.ReactElement {
       icon: <Calendar className="h-4 w-4" />,
     },
     {
+      id: "scalable",
+      label: "Scalable Landing Pages",
+      icon: <LayoutGrid className="h-4 w-4" />,
+    },
+    {
       id: "improvements",
       label: "Improvements",
-      icon: <Sparkles className="h-4 w-4" />,
+      icon: <Sparkles className="h-4 w-4" />
     },
     {
       id: "articles",
@@ -462,6 +541,19 @@ export default function App(): React.ReactElement {
 
         {/* System Tray & Local CLI Runtime Footer */}
         <div className="border-t border-slate-200 bg-slate-50/70 p-3 text-xs">
+          {blockedArticles.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowBlockedModal(true)}
+              className="mb-2.5 flex w-full items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-left text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                {blockedArticles.length} Blocked &mdash; Review
+              </span>
+              <span className="text-[10px] underline">Open</span>
+            </button>
+          )}
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 font-medium text-slate-700">
               <Activity className="h-3.5 w-3.5 text-[#4a3fd6]" />
@@ -736,6 +828,25 @@ export default function App(): React.ReactElement {
             </div>
           </form>
         </div>
+      )}
+
+      {activeProduct && (
+        <BusinessFactsReviewModal
+          open={showBlockedModal}
+          productName={activeProduct.name}
+          articles={blockedArticles}
+          onClose={() => setShowBlockedModal(false)}
+          onOpenEditor={(art) => {
+            setShowBlockedModal(false);
+            handleOpenArticle(art);
+          }}
+          onArticleUpdated={() => {
+            void refreshBlockedArticles(activeProduct.id, false);
+          }}
+          onPublished={() => {
+            void refreshBlockedArticles(activeProduct.id, false);
+          }}
+        />
       )}
     </div>
   );
