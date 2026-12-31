@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - "feat/**"
     tags:
       - "v*"
   pull_request:
@@ -21,9 +20,14 @@ on:
           - minor
           - major
           - none
+      build_installers:
+        description: "Build cross-OS desktop installers even when release_bump is none"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
@@ -33,6 +37,7 @@ jobs:
   test:
     name: TypeScript, Vitest & Rust Workspace Verification
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     outputs:
       should_release: ${{ steps.plan_release.outputs.should_release }}
       release_version: ${{ steps.plan_release.outputs.release_version }}
@@ -103,7 +108,11 @@ jobs:
   build-desktop:
     name: Package Desktop (${{ matrix.target }})
     needs: test
+    if: >-
+      needs.test.outputs.should_release == 'true' ||
+      (github.event_name == 'workflow_dispatch' && inputs.build_installers)
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
     env:
       AWS_LC_SYS_PREBUILT_NASM: "1"
     strategy:
@@ -388,6 +397,7 @@ jobs:
     if: needs.test.outputs.should_release == 'true'
     needs: [test, build-desktop]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write

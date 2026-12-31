@@ -1337,4 +1337,212 @@ describe("OutWriter Desktop UI", () => {
     ).toBeInTheDocument();
     expect(checkSpy).toHaveBeenCalledTimes(2);
   });
+
+  it("auto-opens BusinessFactsReviewModal for blocked articles and supports Re-Audit Facts and Force Push", async () => {
+    const user = userEvent.setup();
+    const blockedArt = {
+      id: "art-blocked-1",
+      product_id: "prod-acme",
+      scheduled_keyword_id: null,
+      keyword: "acme sla",
+      title: "AcmeAPI SLA Guide",
+      slug: "acme-sla-guide",
+      meta_description: "SLA details",
+      content_markdown: "# AcmeAPI SLA",
+      content_html: "<h1>AcmeAPI SLA</h1>",
+      content_collection: "blog" as const,
+      target_path_prefix: "/blog/",
+      image_url: null,
+      image_local_path: null,
+      image_alt: "Cover",
+      tags_json: "[]",
+      seo_score: 88,
+      seo_breakdown_json: "{}",
+      slop_lint_json: JSON.stringify({ passed: true, violations: [] }),
+      fact_audit_json: JSON.stringify({
+        passed: false,
+        violations: [
+          {
+            quote: "99.999% uptime SLA",
+            explanation: "Docs state 99.95% SLA",
+            fix: "Change to 99.95%",
+          },
+        ],
+      }),
+      status: "human_review" as const,
+      force_published: false,
+      word_count: 850,
+      published_at: null,
+      publish_error: null,
+      created_at: "2026-12-31T00:00:00Z",
+      updated_at: "2026-12-31T00:00:00Z",
+    };
+
+    vi.spyOn(ipc, "listArticles").mockResolvedValue([blockedArt]);
+    const reauditSpy = vi
+      .spyOn(ipc, "reauditArticleFacts")
+      .mockResolvedValue({
+        ...blockedArt,
+        fact_audit_json: JSON.stringify({ passed: false, violations: [] }),
+      });
+    const publishSpy = vi.spyOn(ipc, "publishArticle").mockResolvedValue({
+      integration_id: "int-1",
+      integration_kind: "local_markdown",
+      mode: "create",
+      delivered_at: "2026-12-31T00:00:00Z",
+      remote_id: "post-1",
+      remote_url: "https://acme.example/blog/acme-sla-guide",
+      status_code: 200,
+      local_paths: [],
+      message: "Force published successfully",
+    });
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("dialog", { name: /Business Facts Review/i })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/99\.999% uptime SLA/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Re-run Fact Audit/i })
+    );
+    await waitFor(() =>
+      expect(reauditSpy).toHaveBeenCalledWith("art-blocked-1")
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /Okay, go ahead and publish/i })
+    );
+    await waitFor(() =>
+      expect(publishSpy).toHaveBeenCalledWith(
+        "art-blocked-1",
+        null,
+        "create",
+        true
+      )
+    );
+  });
+
+  it("uploads, previews, and removes brand logo in Settings Publishing & Style", async () => {
+    const user = userEvent.setup();
+    const uploadSpy = vi.spyOn(ipc, "uploadProductLogo");
+    const deleteSpy = vi.spyOn(ipc, "deleteProductLogo");
+
+    render(<App />);
+    expect(await screen.findByText("AcmeAPI")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Articles & Settings/i })
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Publishing & Style/i })
+    );
+
+    const fileInput = screen.getByLabelText(
+      /Primary Logo \(Light Covers\)/i
+    ) as HTMLInputElement;
+    const svgFile = new File(
+      ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'],
+      "logo.svg",
+      { type: "image/svg+xml" }
+    );
+    await user.upload(fileInput, svgFile);
+
+    await waitFor(() =>
+      expect(uploadSpy).toHaveBeenCalledWith(
+        "prod-acmeapi",
+        "light",
+        "logo.svg",
+        expect.any(String)
+      )
+    );
+
+    const removeBtn = await screen.findByRole("button", {
+      name: /Remove Primary Logo \(Light Covers\)/i,
+    });
+    await user.click(removeBtn);
+    await waitFor(() =>
+      expect(deleteSpy).toHaveBeenCalledWith("prod-acmeapi", "light")
+    );
+  });
+
+  it("renders 5-column Planner Kanban, toggles Human Review hold, and publishes from Kanban", async () => {
+    const user = userEvent.setup();
+    const holdSpy = vi.spyOn(ipc, "setKeywordHumanReviewHold");
+    const publishSpy = vi.spyOn(ipc, "publishArticle");
+
+    render(<App />);
+    expect(await screen.findByText("AcmeAPI")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Content Planner/i }));
+    await user.click(await screen.findByRole("button", { name: /^Kanban$/i }));
+
+    expect(screen.getByTestId("kanban-col-upcoming")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-in_review")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-human_review")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-completed")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-col-published")).toBeInTheDocument();
+
+    const holdBtns = screen.queryAllByRole("button", {
+      name: /Hold for Human Review/i,
+    });
+    if (holdBtns.length > 0) {
+      await user.click(holdBtns[0]);
+      await waitFor(() => expect(holdSpy).toHaveBeenCalledTimes(1));
+    }
+
+    const completedCol = screen.getByTestId("kanban-col-completed");
+    const publishBtns = within(completedCol).queryAllByRole("button", {
+      name: /^Publish$/i,
+    });
+    if (publishBtns.length > 0) {
+      await user.click(publishBtns[0]);
+      await waitFor(() => expect(publishSpy).toHaveBeenCalled());
+    }
+  });
+
+  it("renders Scalable Landing Pages hub recommendations, Quick Add, and CMS Schema Verification", async () => {
+    const user = userEvent.setup();
+    const quickAddSpy = vi.spyOn(ipc, "quickAddScalablePages");
+    const verifySpy = vi.spyOn(ipc, "verifyCmsSchema");
+
+    render(<App />);
+    expect(await screen.findByText("AcmeAPI")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Scalable Landing Pages/i })
+    );
+
+    expect(
+      await screen.findByText(/Recommended Scalable Hubs for AcmeAPI/i)
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^Table$/i }));
+    await user.click(screen.getByRole("button", { name: /^Kanban$/i }));
+
+    await user.click(screen.getByRole("button", { name: /Quick Add Terms/i }));
+    const dialog = await screen.findByRole("dialog", {
+      name: /Quick Add Scalable Pages/i,
+    });
+    await user.type(
+      within(dialog).getByPlaceholderText(/What is Tax Nexus/i),
+      "What is Idempotency"
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: /^Add Terms$/i })
+    );
+    await waitFor(() => expect(quickAddSpy).toHaveBeenCalledTimes(1));
+
+    await user.click(
+      screen.getByRole("button", { name: /CMS Schema & Routing/i })
+    );
+    const drawer = await screen.findByRole("dialog", {
+      name: /CMS Schema and Routing/i,
+    });
+    await user.click(
+      within(drawer).getByRole("button", { name: /Verify Schema With Token/i })
+    );
+    await waitFor(() => expect(verifySpy).toHaveBeenCalledTimes(1));
+  });
 });

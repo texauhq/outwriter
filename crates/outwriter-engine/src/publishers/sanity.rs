@@ -560,7 +560,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::models::{ArticleStatus, new_uuid_v7};
+    use crate::models::{ArticleStatus, ContentCollection, new_uuid_v7};
 
     #[tokio::test]
     async fn sanity_publisher_uploads_cover_and_inline_diagrams_and_upserts_document() {
@@ -653,6 +653,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: Default::default(),
+            target_path_prefix: None,
             created_at: now.clone(),
             updated_at: now,
         };
@@ -787,6 +791,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: ContentCollection::Blog,
+            target_path_prefix: None,
             created_at: now.clone(),
             updated_at: now,
         };
@@ -883,6 +891,10 @@ mod tests {
             status: ArticleStatus::Ready,
             published_at: None,
             publish_error: None,
+            force_published: false,
+            force_published_at: None,
+            content_collection: ContentCollection::Blog,
+            target_path_prefix: None,
             created_at: now.clone(),
             updated_at: now,
         };

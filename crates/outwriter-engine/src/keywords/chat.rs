@@ -96,6 +96,10 @@ pub struct ScheduleKeywordInput {
     pub generation_context: String,
     #[serde(default)]
     pub roll_overflow_to_next_day: bool,
+    #[serde(default)]
+    pub content_collection: crate::models::ContentCollection,
+    #[serde(default)]
+    pub target_path_prefix: Option<String>,
 }
 
 impl ScheduleKeywordInput {
@@ -116,6 +120,8 @@ impl ScheduleKeywordInput {
             generation_source: KeywordGenerationSource::Chat,
             generation_context: String::new(),
             roll_overflow_to_next_day: false,
+            content_collection: Default::default(),
+            target_path_prefix: None,
         }
     }
 
@@ -142,6 +148,8 @@ impl ScheduleKeywordInput {
             generation_source: record.generation_source,
             generation_context: record.generation_context.clone(),
             roll_overflow_to_next_day: false,
+            content_collection: record.content_collection,
+            target_path_prefix: record.target_path_prefix.clone(),
         }
     }
 }
@@ -241,6 +249,12 @@ pub(crate) fn row_to_keyword_record(row: &SqliteRow) -> Result<KeywordRecord, En
         quality_questions_json: row.try_get("quality_questions_json")?,
         generation_source: KeywordGenerationSource::from_str(&generation_source)?,
         generation_context: row.try_get("generation_context")?,
+        content_collection: row
+            .try_get::<String, _>("content_collection")
+            .ok()
+            .and_then(|s| crate::models::ContentCollection::from_str(&s).ok())
+            .unwrap_or_default(),
+        target_path_prefix: row.try_get("target_path_prefix").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -275,6 +289,16 @@ pub(crate) fn row_to_scheduled_keyword(row: &SqliteRow) -> Result<ScheduledKeywo
         status: ScheduledKeywordStatus::from_str(&status)?,
         article_id: row.try_get("article_id")?,
         error_message: row.try_get("error_message")?,
+        hold_for_human_review: row
+            .try_get::<i64, _>("hold_for_human_review")
+            .map(|v| v != 0)
+            .unwrap_or(false),
+        content_collection: row
+            .try_get::<String, _>("content_collection")
+            .ok()
+            .and_then(|s| crate::models::ContentCollection::from_str(&s).ok())
+            .unwrap_or_default(),
+        target_path_prefix: row.try_get("target_path_prefix").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -765,8 +789,9 @@ impl KeywordChatService {
                     opportunity_score, volume_source, article_type, article_subtype,
                     target_length, quality_questions_json, generation_source, generation_context,
                     utc_scheduled_date, slot_index, quality_answers_json, status,
-                    article_id, error_message, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 'scheduled', NULL, NULL, ?, ?)",
+                    article_id, error_message, hold_for_human_review, content_collection,
+                    target_path_prefix, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 'scheduled', NULL, NULL, 0, ?, ?, ?, ?)",
             )
             .bind(&id)
             .bind(product_id)
@@ -784,6 +809,8 @@ impl KeywordChatService {
             .bind(&item.generation_context)
             .bind(&final_date)
             .bind(slot_index)
+            .bind(item.content_collection.as_str())
+            .bind(&item.target_path_prefix)
             .bind(&now)
             .bind(&now)
             .execute(&mut *tx)
@@ -821,6 +848,36 @@ impl KeywordChatService {
             skipped_count,
             skipped_keywords,
         })
+    }
+
+    pub async fn set_scheduled_keyword_human_review_hold(
+        &self,
+        scheduled_id: &str,
+        hold: bool,
+    ) -> Result<ScheduledKeyword, EngineError> {
+        let now = now_utc_iso();
+        let res = sqlx::query(
+            "UPDATE scheduled_keywords
+             SET hold_for_human_review = ?, updated_at = ?
+             WHERE id = ? AND status = 'scheduled'",
+        )
+        .bind(i64::from(hold))
+        .bind(&now)
+        .bind(scheduled_id.trim())
+        .execute(&self.pool)
+        .await?;
+
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound(format!(
+                "scheduled keyword not found or not in scheduled state: {scheduled_id}"
+            )));
+        }
+
+        let row = sqlx::query("SELECT * FROM scheduled_keywords WHERE id = ?")
+            .bind(scheduled_id.trim())
+            .fetch_one(&self.pool)
+            .await?;
+        row_to_scheduled_keyword(&row)
     }
 
     pub async fn unschedule_keyword(
@@ -1622,6 +1679,17 @@ impl KeywordChatService {
                                 .await?;
                             let (def_type, def_sub) =
                                 infer_default_classification(item.keyword.trim());
+                            let inferred_collection = active_playbook
+                                .map(|pb| match pb {
+                                    PlaybookId::Alternatives => crate::models::ContentCollection::Alternatives,
+                                    PlaybookId::VsComparison => crate::models::ContentCollection::Comparison,
+                                    PlaybookId::BestOf => crate::models::ContentCollection::Playbooks,
+                                    PlaybookId::UseCase => crate::models::ContentCollection::UseCases,
+                                    PlaybookId::Integrations => crate::models::ContentCollection::Integrations,
+                                    PlaybookId::CostPricing => crate::models::ContentCollection::Pricing,
+                                    PlaybookId::Glossary => crate::models::ContentCollection::Glossary,
+                                })
+                                .unwrap_or_default();
                             ScheduleKeywordInput {
                                 keyword: item.keyword.trim().to_string(),
                                 utc_scheduled_date: item.utc_scheduled_date.clone(),
@@ -1638,6 +1706,8 @@ impl KeywordChatService {
                                 generation_source,
                                 generation_context: generation_context.clone(),
                                 roll_overflow_to_next_day: false,
+                                content_collection: inferred_collection,
+                                target_path_prefix: None,
                             }
                         };
 

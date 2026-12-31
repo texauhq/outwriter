@@ -20,6 +20,7 @@ pub mod knowledge;
 pub mod models;
 pub mod providers;
 pub mod publishers;
+pub mod scalable;
 pub mod scheduler;
 pub mod secrets;
 pub mod visuals;
@@ -87,6 +88,7 @@ pub struct OutWriterEngine {
     pub image_provider: Arc<dyn ImageProvider>,
     pub asset_store: Arc<dyn AssetStore>,
     asset_store_overridden: bool,
+    pub assets_dir: Option<std::path::PathBuf>,
     scheduler_events: broadcast::Sender<TickSummary>,
     scheduler_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -115,6 +117,7 @@ impl OutWriterEngine {
             image_provider,
             asset_store,
             asset_store_overridden: false,
+            assets_dir: None,
             scheduler_events,
             scheduler_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -178,6 +181,11 @@ impl OutWriterEngine {
         self
     }
 
+    pub fn with_assets_dir(mut self, assets_dir: std::path::PathBuf) -> Self {
+        self.assets_dir = Some(assets_dir);
+        self
+    }
+
     pub fn articles(&self) -> ArticlePipeline {
         ArticlePipeline::new(
             self.pool.clone(),
@@ -187,6 +195,7 @@ impl OutWriterEngine {
             self.asset_store.clone(),
             self.asset_store_overridden,
         )
+        .with_assets_dir(self.assets_dir.clone())
     }
 
     pub fn products(&self) -> ProductRepo {
@@ -227,6 +236,14 @@ impl OutWriterEngine {
 
     pub fn citations(&self) -> CitationService {
         CitationService::new(self.pool.clone(), self.cli_runner.clone())
+    }
+
+    pub fn scalable(&self) -> crate::scalable::ScalablePagesService {
+        crate::scalable::ScalablePagesService::new(
+            self.pool.clone(),
+            self.cli_runner.clone(),
+            self.keyword_metrics.clone(),
+        )
     }
 
     pub fn scheduler(&self) -> SchedulerService {

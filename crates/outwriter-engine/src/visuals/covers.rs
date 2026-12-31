@@ -1,16 +1,22 @@
 use std::fmt;
+use std::path::{Component, Path};
 use std::str::FromStr;
 
+use image::DynamicImage;
+use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::EngineError;
+use crate::models::Product;
 use crate::visuals::design_system::BrandDesignTokens;
 use crate::visuals::sanitize::{
     SanitizedArtwork, escape_xml_text, normalize_hex_color, parse_hex_rgb, sanitize_artwork_svg,
     wrap_text_lines,
 };
-use crate::visuals::{RenderedVisual, render_svg_to_visual};
+use crate::visuals::{
+    RenderedVisual, encode_dynamic_image, render_svg_to_dynamic_image,
+};
 
 const COVER_LOGICAL_WIDTH: u32 = 1200;
 const COVER_LOGICAL_HEIGHT: u32 = 630;
@@ -67,6 +73,24 @@ impl FromStr for CoverStyle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogoFormat {
+    Svg,
+    Png,
+    Webp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrandLogoAsset {
+    pub format: LogoFormat,
+    pub bytes: Vec<u8>,
+    #[serde(default)]
+    pub has_wordmark: bool,
+    #[serde(default)]
+    pub is_dark_variant: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoverSpec {
     pub style: CoverStyle,
@@ -74,6 +98,118 @@ pub struct CoverSpec {
     pub brand_color: String,
     pub brand_name: String,
     pub artwork_svg: Option<String>,
+    #[serde(default)]
+    pub logo: Option<BrandLogoAsset>,
+}
+
+pub fn validate_svg_logo_bytes(bytes: &[u8]) -> Result<(), EngineError> {
+    let raw_svg = std::str::from_utf8(bytes)
+        .map_err(|e| EngineError::Validation(format!("SVG logo must be valid UTF-8: {e}")))?;
+    let sanitized = sanitize_artwork_svg(raw_svg)?;
+    if sanitized.inner_xml.trim().is_empty() {
+        return Err(EngineError::Validation(
+            "SVG logo contains no drawable vector shapes".to_string(),
+        ));
+    }
+    let wrapped = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{} {} {} {}">{}</svg>"#,
+        sanitized.view_box[0],
+        sanitized.view_box[1],
+        sanitized.view_box[2],
+        sanitized.view_box[3],
+        sanitized.inner_xml
+    );
+    let _ = render_svg_to_dynamic_image(&wrapped, 1.0)?;
+    Ok(())
+}
+
+pub fn load_product_brand_logo(
+    assets_dir: &Path,
+    product: &Product,
+    is_dark_cover: bool,
+) -> Option<BrandLogoAsset> {
+    let (chosen_rel, is_dark_variant) = if is_dark_cover {
+        if let Some(ref dark) = product.logo_dark_path
+            && !dark.trim().is_empty()
+        {
+            (dark.trim(), true)
+        } else if let Some(ref light) = product.logo_light_path
+            && !light.trim().is_empty()
+        {
+            (light.trim(), false)
+        } else {
+            return None;
+        }
+    } else if let Some(ref light) = product.logo_light_path
+        && !light.trim().is_empty()
+    {
+        (light.trim(), false)
+    } else if let Some(ref dark) = product.logo_dark_path
+        && !dark.trim().is_empty()
+    {
+        (dark.trim(), true)
+    } else {
+        return None;
+    };
+
+    let rel_path = Path::new(chosen_rel);
+    if rel_path
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return None;
+    }
+    let file_name = rel_path.file_name()?.to_str()?;
+    let logos_dir = assets_dir.join("logos");
+    let candidate = logos_dir.join(file_name);
+    let bytes = std::fs::read(&candidate).ok()?;
+    let ext = candidate
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+    let format = match ext.as_str() {
+        "svg" => LogoFormat::Svg,
+        "png" => LogoFormat::Png,
+        "webp" => LogoFormat::Webp,
+        _ => return None,
+    };
+
+    Some(BrandLogoAsset {
+        format,
+        bytes,
+        has_wordmark: product.logo_has_wordmark,
+        is_dark_variant,
+    })
+}
+
+pub fn rasterize_logo_to_dynamic_image(
+    logo: &BrandLogoAsset,
+    max_w: u32,
+    max_h: u32,
+) -> Result<DynamicImage, EngineError> {
+    let raw_img = match logo.format {
+        LogoFormat::Png | LogoFormat::Webp => image::load_from_memory(&logo.bytes).map_err(|e| {
+            EngineError::Validation(format!("failed to decode raster logo: {e}"))
+        })?,
+        LogoFormat::Svg => {
+            let raw_svg = std::str::from_utf8(&logo.bytes).map_err(|e| {
+                EngineError::Validation(format!("SVG logo must be valid UTF-8: {e}"))
+            })?;
+            let sanitized = sanitize_artwork_svg(raw_svg)?;
+            let vb_w = sanitized.view_box[2].max(1.0);
+            let scale = ((max_w as f32) / vb_w).clamp(0.25, 8.0);
+            let wrapped = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{} {} {} {}">{}</svg>"#,
+                sanitized.view_box[0],
+                sanitized.view_box[1],
+                sanitized.view_box[2],
+                sanitized.view_box[3],
+                sanitized.inner_xml
+            );
+            render_svg_to_dynamic_image(&wrapped, scale)?
+        }
+    };
+    Ok(raw_img.resize(max_w.max(1), max_h.max(1), FilterType::Lanczos3))
 }
 
 pub fn compose_cover_svg(spec: &CoverSpec) -> Result<String, EngineError> {
@@ -125,6 +261,17 @@ pub fn compose_cover_svg_with_tokens(
     };
     let brand_escaped = escape_xml_text(&truncate_chars(brand_label, 28));
 
+    let is_dark_canvas = matches!(effective_style, CoverStyle::Signature | CoverStyle::Blueprint);
+    let brand_header_svg = render_brand_header_svg(
+        spec.logo.as_ref(),
+        brand_label,
+        &brand_escaped,
+        &brand_hex,
+        &mid_hex,
+        resolved_tokens.as_ref(),
+        is_dark_canvas,
+    )?;
+
     let lines = wrap_text_lines(&spec.title, 24, 4);
     let (font_size, line_height) = match lines.len() {
         0..=2 => (50, 62),
@@ -143,7 +290,7 @@ pub fn compose_cover_svg_with_tokens(
             &mid_hex,
             &deep_hex,
             resolved_tokens.as_ref(),
-            &brand_escaped,
+            &brand_header_svg,
             &lines,
             font_size,
             line_height,
@@ -155,7 +302,7 @@ pub fn compose_cover_svg_with_tokens(
             &tint_hex,
             &mid_hex,
             resolved_tokens.as_ref(),
-            &brand_escaped,
+            &brand_header_svg,
             &lines,
             font_size,
             line_height,
@@ -165,7 +312,7 @@ pub fn compose_cover_svg_with_tokens(
         CoverStyle::SketchCover => compose_sketch_layout(
             &brand_hex,
             &tint_hex,
-            &brand_escaped,
+            &brand_header_svg,
             &lines,
             font_size,
             line_height,
@@ -175,7 +322,7 @@ pub fn compose_cover_svg_with_tokens(
         CoverStyle::Blueprint => compose_blueprint_layout(
             &brand_hex,
             &mid_hex,
-            &brand_escaped,
+            &brand_header_svg,
             &lines,
             font_size,
             line_height,
@@ -196,7 +343,24 @@ pub fn render_cover_png_and_webp_with_tokens(
     design_tokens: Option<&BrandDesignTokens>,
 ) -> Result<RenderedVisual, EngineError> {
     let svg = compose_cover_svg_with_tokens(spec, design_tokens)?;
-    render_svg_to_visual(&svg, COVER_SCALE_2X)
+    let mut canvas = render_svg_to_dynamic_image(&svg, COVER_SCALE_2X)?;
+
+    if let Some(ref logo) = spec.logo
+        && matches!(logo.format, LogoFormat::Png | LogoFormat::Webp)
+        && let Ok(resized) = rasterize_logo_to_dynamic_image(
+            logo,
+            if logo.has_wordmark { 440 } else { 80 },
+            80,
+        )
+    {
+        let is_dark_canvas = matches!(spec.style, CoverStyle::Signature | CoverStyle::Blueprint);
+        let needs_backing = is_dark_canvas && !logo.is_dark_variant;
+        let x: i64 = if needs_backing { 172 } else { 152 };
+        let y: i64 = 128 + ((80 - i64::from(resized.height())) / 2);
+        image::imageops::overlay(&mut canvas, &resized, x, y);
+    }
+
+    encode_dynamic_image(canvas, svg)
 }
 
 fn mix_rgb_hex(a: (u8, u8, u8), b: (u8, u8, u8), weight_b: f32) -> String {
@@ -238,13 +402,86 @@ fn render_title_elements(
     out
 }
 
+fn render_brand_header_svg(
+    logo: Option<&BrandLogoAsset>,
+    brand_label: &str,
+    brand_escaped: &str,
+    brand_hex: &str,
+    mid_hex: &str,
+    tokens: Option<&BrandDesignTokens>,
+    is_dark_canvas: bool,
+) -> Result<String, EngineError> {
+    let pill_bg = if is_dark_canvas {
+        format!(r#"fill="{brand_hex}" fill-opacity="0.28" stroke="{mid_hex}" stroke-width="1.5""#)
+    } else {
+        format!(r#"fill="{brand_hex}""#)
+    };
+    let pill_text = if is_dark_canvas {
+        tokens
+            .filter(|t| t.is_dark())
+            .map(|t| t.text_primary.as_str())
+            .unwrap_or("#fff8eb")
+    } else {
+        "#ffffff"
+    };
+
+    if let Some(asset) = logo {
+        let needs_backing = is_dark_canvas && !asset.is_dark_variant;
+        let slot_w = if asset.has_wordmark { 220 } else { 40 };
+        let mut out = String::new();
+        if needs_backing {
+            let plate_w = slot_w + 20;
+            out.push_str(&format!(
+                r##"<rect x="76" y="58" width="{plate_w}" height="52" rx="12" fill="#ffffff" fill-opacity="0.95"/>"##
+            ));
+        }
+
+        if asset.format == LogoFormat::Svg {
+            let raw_svg = std::str::from_utf8(&asset.bytes).map_err(|e| {
+                EngineError::Validation(format!("SVG logo must be valid UTF-8: {e}"))
+            })?;
+            let sanitized = sanitize_artwork_svg(raw_svg)?;
+            let vb = format!(
+                "{} {} {} {}",
+                sanitized.view_box[0],
+                sanitized.view_box[1],
+                sanitized.view_box[2],
+                sanitized.view_box[3]
+            );
+            let logo_x = if needs_backing { 86 } else { 76 };
+            out.push_str(&format!(
+                r#"<svg x="{logo_x}" y="64" width="{slot_w}" height="40" viewBox="{vb}" preserveAspectRatio="xMinYMid meet">{}</svg>"#,
+                sanitized.inner_xml
+            ));
+        }
+
+        if !asset.has_wordmark {
+            let pill_x = if needs_backing { 148 } else { 128 };
+            let text_x = pill_x + 18;
+            out.push_str(&format!(
+                r#"<rect x="{pill_x}" y="66" width="214" height="36" rx="18" {pill_bg}/><text x="{text_x}" y="89" font-family="JetBrains Mono" font-size="15" fill="{pill_text}">{brand_escaped}</text>"#
+            ));
+        }
+        return Ok(out);
+    }
+
+    let initial = brand_label
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .unwrap_or('O')
+        .to_ascii_uppercase();
+    Ok(format!(
+        r##"<rect x="76" y="66" width="36" height="36" rx="10" fill="{brand_hex}" stroke="{mid_hex}" stroke-opacity="0.4" stroke-width="1.2"/><text x="94" y="91" text-anchor="middle" font-family="Plus Jakarta Sans" font-weight="700" font-size="18" fill="#ffffff">{initial}</text><rect x="124" y="66" width="214" height="36" rx="18" {pill_bg}/><text x="144" y="89" font-family="JetBrains Mono" font-size="15" fill="{pill_text}">{brand_escaped}</text>"##
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compose_signature_layout(
     brand_hex: &str,
     mid_hex: &str,
     deep_hex: &str,
     tokens: Option<&BrandDesignTokens>,
-    brand_escaped: &str,
+    brand_header_svg: &str,
     lines: &[String],
     font_size: i32,
     line_height: i32,
@@ -303,15 +540,7 @@ fn compose_signature_layout(
   <rect width="1200" height="630" fill="url(#sigBg)"/>
   <rect width="1200" height="630" fill="url(#sigGrid)"/>
   <rect width="1200" height="630" fill="url(#sigGlow)"/>
-  <g transform="translate(76, 68)">
-    <rect x="0" y="10" width="3.5" height="16" rx="1.75" fill="{mid_hex}"/>
-    <rect x="7" y="4" width="3.5" height="28" rx="1.75" fill="{text_primary}"/>
-    <rect x="14" y="9" width="3.5" height="18" rx="1.75" fill="{mid_hex}"/>
-    <rect x="24" y="13" width="3.5" height="12" rx="1.75" fill="{verified_hex}"/>
-    <rect x="31" y="7" width="3.5" height="22" rx="1.75" fill="{mid_hex}"/>
-  </g>
-  <rect x="124" y="68" width="214" height="36" rx="18" fill="{brand_hex}" fill-opacity="0.28" stroke="{mid_hex}" stroke-width="1.5"/>
-  <text x="144" y="91" font-family="JetBrains Mono" font-size="15" fill="{text_primary}">{brand_escaped}</text>
+  {brand_header_svg}
   <path d="M 690 74 L 694 86 L 706 90 L 694 94 L 690 106 L 686 94 L 674 90 L 686 86 Z" fill="{text_primary}" fill-opacity="0.9"/>
   <path d="M 652 504 L 655 512 L 663 515 L 655 518 L 652 526 L 649 518 L 641 515 L 649 512 Z" fill="{mid_hex}" fill-opacity="0.8"/>
   <g clip-path="url(#sigTitleClip)">{title_block}</g>
@@ -330,7 +559,7 @@ fn compose_editorial_collage_layout(
     tint_hex: &str,
     mid_hex: &str,
     tokens: Option<&BrandDesignTokens>,
-    brand_escaped: &str,
+    brand_header_svg: &str,
     lines: &[String],
     font_size: i32,
     line_height: i32,
@@ -379,8 +608,7 @@ fn compose_editorial_collage_layout(
   <rect x="24" y="24" width="1152" height="582" rx="24" fill="none" stroke="#e2e8f0" stroke-width="2"/>
   <rect x="752" y="96" width="384" height="450" rx="24" fill="{tint_hex}" stroke="{mid_hex}" stroke-opacity="0.4" stroke-width="1.5"/>
   <rect x="734" y="78" width="384" height="450" rx="24" fill="{surface_bg}" stroke="{text_primary}" stroke-width="2.2"/>
-  <rect x="78" y="72" width="220" height="38" rx="10" fill="{brand_hex}"/>
-  <text x="98" y="97" font-family="JetBrains Mono" font-size="15" fill="#ffffff">{brand_escaped}</text>
+  {brand_header_svg}
   <g clip-path="url(#edTitleClip)">{title_block}</g>
   <rect x="78" y="518" width="124" height="7" rx="3.5" fill="{brand_hex}"/>
   <rect x="212" y="518" width="58" height="7" rx="3.5" fill="{mid_hex}"/>
@@ -394,7 +622,7 @@ fn compose_editorial_collage_layout(
 fn compose_sketch_layout(
     brand_hex: &str,
     tint_hex: &str,
-    brand_escaped: &str,
+    brand_header_svg: &str,
     lines: &[String],
     font_size: i32,
     line_height: i32,
@@ -412,8 +640,7 @@ fn compose_sketch_layout(
   <rect width="1200" height="630" fill="#ffffff"/>
   <rect width="1200" height="630" fill="url(#sketchDots)"/>
   <rect x="34" y="34" width="1132" height="562" rx="14" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="10 7"/>
-  <rect x="82" y="76" width="224" height="36" rx="6" fill="{tint_hex}" stroke="{brand_hex}" stroke-width="2"/>
-  <text x="98" y="100" font-family="JetBrains Mono" font-size="16" fill="{brand_hex}">// {brand_escaped}</text>
+  {brand_header_svg}
   {title_block}
   <path d="M 82 528 Q 250 518 420 530" fill="none" stroke="{brand_hex}" stroke-width="3" stroke-linecap="round"/>
   <text x="82" y="562" font-family="JetBrains Mono" font-size="15" fill="#64748b">FIG 01. ARCHITECTURE SKETCH</text>
@@ -427,7 +654,7 @@ fn compose_sketch_layout(
 fn compose_blueprint_layout(
     brand_hex: &str,
     mid_hex: &str,
-    brand_escaped: &str,
+    brand_header_svg: &str,
     lines: &[String],
     font_size: i32,
     line_height: i32,
@@ -449,8 +676,8 @@ fn compose_blueprint_layout(
   <rect width="1200" height="630" fill="#071326"/>
   <rect width="1200" height="630" fill="url(#bpMajor)"/>
   <rect x="28" y="28" width="1144" height="574" fill="none" stroke="{mid_hex}" stroke-opacity="0.55" stroke-width="1.5"/>
-  <text x="78" y="96" font-family="JetBrains Mono" font-size="16" fill="{mid_hex}">SPEC // {brand_escaped} // REV 2.0</text>
-  <line x1="78" y1="112" x2="684" y2="112" stroke="{brand_hex}" stroke-width="2"/>
+  {brand_header_svg}
+  <line x1="78" y1="118" x2="684" y2="118" stroke="{brand_hex}" stroke-width="2"/>
   {title_block}
   <text x="78" y="562" font-family="JetBrains Mono" font-size="14" fill="#94a3b8">SCALE 2:1  |  VIEWPORT 2400x1260  |  VERIFIED PIPELINE</text>
   <rect x="740" y="84" width="390" height="462" fill="#0b1d38" fill-opacity="0.84" stroke="{mid_hex}" stroke-width="1.8"/>
@@ -590,6 +817,7 @@ mod tests {
             brand_color: "#4a3fd6".into(),
             brand_name: "AcmeAPI".into(),
             artwork_svg: Some(untrusted_art.into()),
+            logo: None,
         })
         .unwrap();
         assert_eq!((out.width, out.height), (2400, 1260));
@@ -597,6 +825,7 @@ mod tests {
         assert!(out.png_bytes.len() > 2_000);
         assert!(!out.svg.contains("<script"));
         assert!(!out.svg.contains("169.254.169.254"));
+        assert!(!out.svg.contains("width=\"3.5\" height=\"28\""), "hardcoded waveform bars must be removed");
     }
 
     #[test]
@@ -608,6 +837,7 @@ mod tests {
                 brand_color: "#4a3fd6".into(),
                 brand_name: "AcmeAPI".into(),
                 artwork_svg: None,
+                logo: None,
             })
             .unwrap_or_else(|e| panic!("failed rendering {style}: {e}"));
 
@@ -617,6 +847,7 @@ mod tests {
                 brand_color: "#4a3fd6".into(),
                 brand_name: "AcmeAPI".into(),
                 artwork_svg: None,
+                logo: None,
             })
             .unwrap_or_else(|e| panic!("failed rendering blank-title {style}: {e}"));
 
@@ -652,5 +883,75 @@ mod tests {
                 "expected bundled font title glyphs to produce >500 distinct pixels for {style}, got {changed_glyph_pixels}"
             );
         }
+    }
+
+    #[test]
+    fn uploaded_svg_and_raster_logos_composite_into_header_with_contrast_backing_when_needed() {
+        // 1. SVG logo with untrusted <script> is sanitized, embedded, and gets light backing pill on dark Signature cover
+        let svg_logo = BrandLogoAsset {
+            format: LogoFormat::Svg,
+            bytes: br##"<svg viewBox="0 0 64 64"><script>alert(1)</script><circle id="brandMark" cx="32" cy="32" r="26" fill="#0f172a"/></svg>"##.to_vec(),
+            has_wordmark: true,
+            is_dark_variant: false,
+        };
+        let svg_out = render_cover_png_and_webp(&CoverSpec {
+            style: CoverStyle::Signature,
+            title: "Custom SVG Logo Cover".into(),
+            brand_color: "#4a3fd6".into(),
+            brand_name: "RichAPI".into(),
+            artwork_svg: None,
+            logo: Some(svg_logo),
+        })
+        .unwrap();
+        assert_eq!((svg_out.width, svg_out.height), (2400, 1260));
+        assert!(svg_out.svg.contains("brandMark"));
+        assert!(!svg_out.svg.contains("<script"));
+        assert!(svg_out.svg.contains("fill=\"#ffffff\" fill-opacity=\"0.95\""));
+
+        // 2. Raster PNG logo composites onto 2400x1260 buffer inside the top-left header slot
+        let mut logo_rgba = image::RgbaImage::new(64, 64);
+        for px in logo_rgba.pixels_mut() {
+            *px = image::Rgba([255, 80, 30, 255]);
+        }
+        let mut png_bytes = Vec::new();
+        DynamicImage::ImageRgba8(logo_rgba)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .unwrap();
+
+        let without_logo = render_cover_png_and_webp(&CoverSpec {
+            style: CoverStyle::EditorialCollage,
+            title: "Raster Logo Cover".into(),
+            brand_color: "#4a3fd6".into(),
+            brand_name: "TexAu".into(),
+            artwork_svg: None,
+            logo: None,
+        })
+        .unwrap();
+        let with_png_logo = render_cover_png_and_webp(&CoverSpec {
+            style: CoverStyle::EditorialCollage,
+            title: "Raster Logo Cover".into(),
+            brand_color: "#4a3fd6".into(),
+            brand_name: "TexAu".into(),
+            artwork_svg: None,
+            logo: Some(BrandLogoAsset {
+                format: LogoFormat::Png,
+                bytes: png_bytes,
+                has_wordmark: false,
+                is_dark_variant: false,
+            }),
+        })
+        .unwrap();
+
+        let img_a = image::load_from_memory(&without_logo.png_bytes).unwrap();
+        let img_b = image::load_from_memory(&with_png_logo.png_bytes).unwrap();
+        let mut header_diff = 0_usize;
+        for y in 128..216 {
+            for x in 152..240 {
+                if img_a.get_pixel(x, y) != img_b.get_pixel(x, y) {
+                    header_diff += 1;
+                }
+            }
+        }
+        assert!(header_diff > 1000, "expected raster logo pixels in header slot, got {header_diff}");
     }
 }

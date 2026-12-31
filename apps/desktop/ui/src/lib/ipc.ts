@@ -104,6 +104,10 @@ export interface Product {
   mention_similar_products: boolean;
   first_person_enabled: boolean;
   asset_store_config_json: string;
+  logo_light_path?: string | null;
+  logo_dark_path?: string | null;
+  logo_has_wordmark?: boolean;
+  scalable_hubs_config_json?: string;
   created_at: string;
   updated_at: string;
 }
@@ -282,6 +286,17 @@ export type KeywordGenerationSource =
   | "chat"
   | "gsc";
 
+export type ContentCollection =
+  | "blog"
+  | "glossary"
+  | "alternatives"
+  | "comparison"
+  | "templates"
+  | "use_cases"
+  | "integrations"
+  | "playbooks"
+  | "pricing";
+
 export interface KeywordRecord {
   id: string;
   product_id: string;
@@ -297,6 +312,8 @@ export interface KeywordRecord {
   quality_questions_json: string;
   generation_source: KeywordGenerationSource;
   generation_context: string;
+  content_collection?: ContentCollection;
+  target_path_prefix?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -330,6 +347,9 @@ export interface ScheduledKeyword {
   status: ScheduledKeywordStatus;
   article_id: string | null;
   error_message: string | null;
+  hold_for_human_review?: boolean;
+  content_collection?: ContentCollection;
+  target_path_prefix?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -458,7 +478,12 @@ export interface SitemapSyncSummary {
   targets_updated: number;
 }
 
-export type ArticleStatus = "draft" | "ready" | "published" | "publish_failed";
+export type ArticleStatus =
+  | "draft"
+  | "human_review"
+  | "ready"
+  | "published"
+  | "publish_failed";
 
 export interface Article {
   id: string;
@@ -482,6 +507,10 @@ export interface Article {
   status: ArticleStatus;
   published_at: string | null;
   publish_error: string | null;
+  force_published?: boolean;
+  force_published_at?: string | null;
+  content_collection?: ContentCollection;
+  target_path_prefix?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -820,7 +849,112 @@ export interface TickSummary {
   published_article_ids: string[];
   already_live_keyword_ids: string[];
   processed_improvement_ids: string[];
+  blocked_article_ids?: string[];
   errors: string[];
+}
+
+export interface ScalableHubConfig {
+  enabled: boolean;
+  dismissed: boolean;
+  target_path_prefix?: string | null;
+  integration_id?: string | null;
+  cms_collection_override?: string | null;
+  schema_status?: string | null;
+  schema_verified_at?: string | null;
+}
+
+export type HubPresenceStatus = "active" | "recommended" | "dismissed";
+
+export interface ScalableHubSummary {
+  hub_id: ContentCollection;
+  label: string;
+  description: string;
+  default_path_prefix: string;
+  effective_path_prefix: string;
+  playbook_id: string | null;
+  research_prompt: string;
+  status: HubPresenceStatus;
+  recommended_reason: string | null;
+  live_count: number;
+  backlog_count: number;
+  planned_count: number;
+  in_review_count: number;
+  human_review_count: number;
+  needs_update_count: number;
+  config: ScalableHubConfig;
+}
+
+export type ScalablePageStage =
+  | "backlog"
+  | "planned"
+  | "in_review"
+  | "human_review"
+  | "live"
+  | "needs_update";
+
+export interface ScalablePageItem {
+  id: string;
+  source_kind: "stored_keyword" | "scheduled_keyword" | "article" | "crawled_url";
+  hub_id: ContentCollection;
+  title: string;
+  keyword: string | null;
+  url_or_path: string;
+  stage: ScalablePageStage;
+  status_label: string;
+  scheduled_date: string | null;
+  article_id: string | null;
+  scheduled_keyword_id: string | null;
+  improvement_task_id: string | null;
+  gsc_clicks: number | null;
+  gsc_impressions: number | null;
+  gsc_avg_position: number | null;
+  needs_update_reason: string | null;
+  updated_at: string;
+}
+
+export interface ScalablePagesOverview {
+  product_id: string;
+  hubs: ScalableHubSummary[];
+  items: ScalablePageItem[];
+}
+
+export interface QuickAddScalablePagesRequest {
+  product_id: string;
+  hub_id: ContentCollection;
+  terms: string[];
+  target_path_prefix?: string | null;
+  schedule_on_calendar: boolean;
+  start_date_utc?: string | null;
+}
+
+export interface QuickAddScalablePagesResult {
+  added_to_backlog: number;
+  scheduled: ScheduledKeyword[];
+}
+
+export type SchemaCheckStatus =
+  | "verified"
+  | "warning"
+  | "missing_schema"
+  | "auth_error"
+  | "unconfigured";
+
+export interface SchemaFieldCheck {
+  field: string;
+  status: string;
+  detail: string;
+}
+
+export interface CmsSchemaCheckReport {
+  integration_id: string | null;
+  integration_kind: IntegrationKind | null;
+  target_collection: string;
+  status: SchemaCheckStatus;
+  summary: string;
+  checks: SchemaFieldCheck[];
+  recommended_schema_snippet: string;
+  setup_instructions: string[];
+  checked_at: string;
 }
 
 export interface WorkspaceBundle {
@@ -1560,6 +1694,7 @@ interface MockStore {
     string,
     { access_key_id: string; secret_access_key: string }
   >;
+  logoDataUrls: Record<string, string>;
 }
 
 function makeRichArticleMarkdown(): string {
@@ -2244,6 +2379,7 @@ function buildInitialMockStore(): MockStore {
         secret_access_key: "SECRET_INITIAL_MOCK",
       },
     },
+    logoDataUrls: {},
   };
 }
 
@@ -3325,22 +3461,24 @@ export const ipc = {
   async publishArticle(
     articleId: string,
     integrationId?: string | null,
-    mode: PublishMode = "create"
+    mode: PublishMode = "create",
+    force = false
   ): Promise<PublishReceipt> {
     if (isTauriRuntime()) {
       return invoke<PublishReceipt>("publish_article", {
         articleId,
         integrationId: integrationId ?? null,
         mode,
+        force,
       });
     }
     const idx = mockStore.articles.findIndex((a) => a.id === articleId);
     if (idx < 0) throw new Error(`Article not found: ${articleId}`);
     const target = mockStore.articles[idx];
     const factAudit = parseFactAuditFailClosed(target.fact_audit_json);
-    if (!factAudit.passed) {
+    if (!force && !factAudit.passed) {
       throw new Error(
-        "cannot publish article: Business Knowledge fact audit failed or is malformed"
+        "cannot publish article: Business Knowledge fact audit failed or is malformed (resolve violations or pass --force)"
       );
     }
     const storedSlop = parseSlopLintFailClosed(target.slop_lint_json);
@@ -3349,29 +3487,40 @@ export const ipc = {
       target.meta_description,
       target.content_markdown
     );
-    if (!storedSlop.passed || !liveSlop.passed) {
+    if (!force && (!storedSlop.passed || !liveSlop.passed)) {
       throw new Error(
         "cannot publish article: active no-ai-slop violations detected in content"
       );
     }
+    const wasBlocked = !factAudit.passed || !storedSlop.passed || !liveSlop.passed;
     const now = new Date().toISOString();
     mockStore.articles[idx] = {
       ...target,
       status: "published",
-      published_at:
-        mode === "update" ? (target.published_at ?? now) : now,
+      published_at: target.published_at ?? now,
+      publish_error: null,
+      force_published: Boolean(force && wasBlocked) || Boolean(target.force_published),
+      force_published_at:
+        force && wasBlocked ? now : (target.force_published_at ?? null),
       updated_at: now,
     };
+    const intg =
+      mockStore.integrations.find(
+        (i) => i.id === integrationId || (i.product_id === target.product_id && i.is_default)
+      ) ?? mockStore.integrations[0];
     return {
-      integration_id: integrationId ?? "int-1",
-      integration_kind: "webhook",
+      integration_id: intg?.id ?? "int-1",
+      integration_kind: intg?.kind ?? "webhook",
       mode,
       delivered_at: now,
-      remote_id: articleId,
-      remote_url: `https://acmeapi.example/blog/${mockStore.articles[idx]?.slug ?? "post"}`,
+      remote_id: target.id,
+      remote_url: null,
       status_code: 200,
       local_paths: [],
-      message: `Delivered ${mode === "update" ? "update_article" : "publish_articles"} payload (HTTP 200)`,
+      message:
+        force && wasBlocked
+          ? "Force-published article successfully."
+          : "Published article successfully.",
     };
   },
 
@@ -3839,7 +3988,504 @@ export const ipc = {
         assetRef: trimmed,
       });
     }
-    return null;
+    return mockStore.logoDataUrls[trimmed] ?? null;
+  },
+
+  async reauditArticleFacts(articleId: string): Promise<Article> {
+    if (isTauriRuntime()) {
+      return invoke<Article>("reaudit_article_facts", { articleId });
+    }
+    const idx = mockStore.articles.findIndex((a) => a.id === articleId);
+    if (idx < 0) throw new Error(`Article not found: ${articleId}`);
+    const now = new Date().toISOString();
+    mockStore.articles[idx] = {
+      ...mockStore.articles[idx],
+      fact_audit_json: JSON.stringify({ passed: true, violations: [] }),
+      status:
+        mockStore.articles[idx].status === "human_review" ||
+        mockStore.articles[idx].status === "draft"
+          ? "ready"
+          : mockStore.articles[idx].status,
+      updated_at: now,
+    };
+    return { ...mockStore.articles[idx] };
+  },
+
+  async transitionArticleStatus(
+    articleId: string,
+    status: ArticleStatus
+  ): Promise<Article> {
+    if (isTauriRuntime()) {
+      return invoke<Article>("transition_article_status", {
+        articleId,
+        status,
+      });
+    }
+    const idx = mockStore.articles.findIndex((a) => a.id === articleId);
+    if (idx < 0) throw new Error(`Article not found: ${articleId}`);
+    const art = mockStore.articles[idx];
+    if (status === "ready") {
+      const factAudit = parseFactAuditFailClosed(art.fact_audit_json);
+      if (!factAudit.passed) {
+        throw new Error(
+          "cannot mark article Ready: resolve Business Knowledge fact-audit violations or use Force Push"
+        );
+      }
+    }
+    mockStore.articles[idx] = {
+      ...art,
+      status,
+      updated_at: new Date().toISOString(),
+    };
+    return { ...mockStore.articles[idx] };
+  },
+
+  async setKeywordHumanReviewHold(
+    scheduledId: string,
+    hold: boolean
+  ): Promise<ScheduledKeyword> {
+    if (isTauriRuntime()) {
+      return invoke<ScheduledKeyword>("set_keyword_human_review_hold", {
+        scheduledId,
+        hold,
+      });
+    }
+    const idx = mockStore.scheduledKeywords.findIndex(
+      (s) => s.id === scheduledId
+    );
+    if (idx < 0) throw new Error(`Scheduled keyword not found: ${scheduledId}`);
+    mockStore.scheduledKeywords[idx] = {
+      ...mockStore.scheduledKeywords[idx],
+      hold_for_human_review: hold,
+      updated_at: new Date().toISOString(),
+    };
+    return { ...mockStore.scheduledKeywords[idx] };
+  },
+
+  async uploadProductLogo(
+    productId: string,
+    variant: "light" | "dark",
+    filename: string,
+    dataBase64: string
+  ): Promise<Product> {
+    if (isTauriRuntime()) {
+      return invoke<Product>("upload_product_logo", {
+        productId,
+        variant,
+        filename,
+        dataBase64,
+      });
+    }
+    const idx = mockStore.products.findIndex((p) => p.id === productId);
+    if (idx < 0) throw new Error(`Product not found: ${productId}`);
+    const ext = filename.split(".").pop()?.toLowerCase() || "png";
+    const rel = `./assets/logos/${productId}-${variant}.${ext}`;
+    const mime =
+      ext === "svg"
+        ? "image/svg+xml"
+        : ext === "webp"
+          ? "image/webp"
+          : "image/png";
+    const dataUrl = dataBase64.startsWith("data:")
+      ? dataBase64
+      : `data:${mime};base64,${dataBase64}`;
+    mockStore.logoDataUrls[rel] = dataUrl;
+    mockStore.products[idx] = {
+      ...mockStore.products[idx],
+      ...(variant === "light"
+        ? { logo_light_path: rel }
+        : { logo_dark_path: rel }),
+      updated_at: new Date().toISOString(),
+    };
+    return { ...mockStore.products[idx] };
+  },
+
+  async deleteProductLogo(
+    productId: string,
+    variant: "light" | "dark"
+  ): Promise<Product> {
+    if (isTauriRuntime()) {
+      return invoke<Product>("delete_product_logo", { productId, variant });
+    }
+    const idx = mockStore.products.findIndex((p) => p.id === productId);
+    if (idx < 0) throw new Error(`Product not found: ${productId}`);
+    mockStore.products[idx] = {
+      ...mockStore.products[idx],
+      ...(variant === "light"
+        ? { logo_light_path: null }
+        : { logo_dark_path: null }),
+      updated_at: new Date().toISOString(),
+    };
+    return { ...mockStore.products[idx] };
+  },
+
+  async getScalablePagesOverview(
+    productId: string
+  ): Promise<ScalablePagesOverview> {
+    if (isTauriRuntime()) {
+      return invoke<ScalablePagesOverview>("get_scalable_pages_overview", {
+        productId,
+      });
+    }
+    const product = mockStore.products.find((p) => p.id === productId);
+    let cfgMap: Record<string, ScalableHubConfig> = {};
+    try {
+      cfgMap = JSON.parse(product?.scalable_hubs_config_json || "{}") as Record<
+        string,
+        ScalableHubConfig
+      >;
+    } catch {
+      cfgMap = {};
+    }
+    const defs: {
+      id: ContentCollection;
+      label: string;
+      description: string;
+      prefix: string;
+      playbookId: string | null;
+    }[] = [
+      {
+        id: "glossary",
+        label: "Glossary / What Is",
+        description: "Definitional terms and core domain concepts.",
+        prefix: "/glossary",
+        playbookId: "glossary",
+      },
+      {
+        id: "alternatives",
+        label: "Alternatives",
+        description: "High-intent competitor alternative pages.",
+        prefix: "/alternatives",
+        playbookId: "alternatives",
+      },
+      {
+        id: "comparison",
+        label: "Comparisons (Vs)",
+        description: "Head-to-head product comparisons.",
+        prefix: "/comparison",
+        playbookId: "vs_comparison",
+      },
+      {
+        id: "templates",
+        label: "Templates & Library",
+        description: "Ready-to-use workflow templates.",
+        prefix: "/templates",
+        playbookId: null,
+      },
+      {
+        id: "use_cases",
+        label: "Use Cases & Solutions",
+        description: "Persona and industry landing pages.",
+        prefix: "/use-cases",
+        playbookId: "use_case",
+      },
+      {
+        id: "integrations",
+        label: "Integrations",
+        description: "Stack integration workflow pages.",
+        prefix: "/integrations",
+        playbookId: "integrations",
+      },
+      {
+        id: "playbooks",
+        label: "SEO Playbooks & Guides",
+        description: "Programmatic guides and roundups.",
+        prefix: "/playbooks",
+        playbookId: "best_of",
+      },
+      {
+        id: "pricing",
+        label: "Cost & Pricing",
+        description: "Pricing and ROI breakdowns.",
+        prefix: "/pricing",
+        playbookId: "cost_pricing",
+      },
+    ];
+    const items: ScalablePageItem[] = [];
+    for (const sk of mockStore.scheduledKeywords.filter(
+      (s) => s.product_id === productId && !s.article_id
+    )) {
+      const col = sk.content_collection ?? "blog";
+      if (col === "blog") continue;
+      items.push({
+        id: sk.id,
+        source_kind: "scheduled_keyword",
+        hub_id: col,
+        title: sk.keyword,
+        keyword: sk.keyword,
+        url_or_path: sk.target_path_prefix || `/${col}`,
+        stage: sk.hold_for_human_review ? "human_review" : "planned",
+        status_label: sk.hold_for_human_review ? "Human Review Hold" : sk.status,
+        scheduled_date: sk.utc_scheduled_date,
+        article_id: null,
+        scheduled_keyword_id: sk.id,
+        improvement_task_id: null,
+        gsc_clicks: null,
+        gsc_impressions: null,
+        gsc_avg_position: null,
+        needs_update_reason: null,
+        updated_at: sk.updated_at,
+      });
+    }
+    for (const art of mockStore.articles.filter(
+      (a) => a.product_id === productId
+    )) {
+      const col = art.content_collection ?? "blog";
+      if (col === "blog") continue;
+      items.push({
+        id: art.id,
+        source_kind: "article",
+        hub_id: col,
+        title: art.title,
+        keyword: art.keyword,
+        url_or_path: `${art.target_path_prefix || `/${col}`}/${art.slug}`,
+        stage:
+          art.status === "published"
+            ? "live"
+            : art.status === "human_review" || art.status === "publish_failed"
+              ? "human_review"
+              : "in_review",
+        status_label: art.status,
+        scheduled_date: null,
+        article_id: art.id,
+        scheduled_keyword_id: art.scheduled_keyword_id,
+        improvement_task_id: null,
+        gsc_clicks: null,
+        gsc_impressions: null,
+        gsc_avg_position: null,
+        needs_update_reason: null,
+        updated_at: art.updated_at,
+      });
+    }
+    for (const kw of mockStore.storedKeywords.filter(
+      (k) => k.product_id === productId
+    )) {
+      const col = kw.content_collection ?? "blog";
+      if (col === "blog") continue;
+      items.push({
+        id: kw.id,
+        source_kind: "stored_keyword",
+        hub_id: col,
+        title: kw.keyword,
+        keyword: kw.keyword,
+        url_or_path: kw.target_path_prefix || `/${col}`,
+        stage: "backlog",
+        status_label: "Backlog Idea",
+        scheduled_date: null,
+        article_id: null,
+        scheduled_keyword_id: null,
+        improvement_task_id: null,
+        gsc_clicks: null,
+        gsc_impressions: null,
+        gsc_avg_position: null,
+        needs_update_reason: null,
+        updated_at: kw.updated_at,
+      });
+    }
+    const hubs: ScalableHubSummary[] = defs.map((d) => {
+      const cfg = cfgMap[d.id] ?? { enabled: false, dismissed: false };
+      const hubItems = items.filter((i) => i.hub_id === d.id);
+      const status =
+        cfg.dismissed && hubItems.length === 0 && !cfg.enabled
+          ? "dismissed"
+          : hubItems.length > 0 || cfg.enabled
+            ? "active"
+            : "recommended";
+      return {
+        hub_id: d.id,
+        label: d.label,
+        description: d.description,
+        default_path_prefix: d.prefix,
+        effective_path_prefix: cfg.target_path_prefix || d.prefix,
+        playbook_id: d.playbookId,
+        research_prompt: `Plan ${d.label} pages.`,
+        status,
+        recommended_reason:
+          status === "recommended"
+            ? `${product?.name ?? "Workspace"} has no ${d.label} pages yet.`
+            : null,
+        live_count: hubItems.filter(
+          (i) => i.stage === "live" || i.stage === "needs_update"
+        ).length,
+        backlog_count: hubItems.filter((i) => i.stage === "backlog").length,
+        planned_count: hubItems.filter((i) => i.stage === "planned").length,
+        in_review_count: hubItems.filter((i) => i.stage === "in_review").length,
+        human_review_count: hubItems.filter((i) => i.stage === "human_review")
+          .length,
+        needs_update_count: hubItems.filter((i) => i.stage === "needs_update")
+          .length,
+        config: cfg,
+      };
+    });
+    return { product_id: productId, hubs, items };
+  },
+
+  async updateScalableHubConfig(
+    productId: string,
+    hubId: ContentCollection,
+    config: ScalableHubConfig
+  ): Promise<Product> {
+    if (isTauriRuntime()) {
+      return invoke<Product>("update_scalable_hub_config", {
+        productId,
+        hubId,
+        config,
+      });
+    }
+    const idx = mockStore.products.findIndex((p) => p.id === productId);
+    if (idx < 0) throw new Error(`Product not found: ${productId}`);
+    const existing = JSON.parse(
+      mockStore.products[idx].scalable_hubs_config_json || "{}"
+    ) as Record<string, ScalableHubConfig>;
+    existing[hubId] = config;
+    mockStore.products[idx] = {
+      ...mockStore.products[idx],
+      scalable_hubs_config_json: JSON.stringify(existing),
+      updated_at: new Date().toISOString(),
+    };
+    return { ...mockStore.products[idx] };
+  },
+
+  async quickAddScalablePages(
+    req: QuickAddScalablePagesRequest
+  ): Promise<QuickAddScalablePagesResult> {
+    if (isTauriRuntime()) {
+      return invoke<QuickAddScalablePagesResult>("quick_add_scalable_pages", {
+        req,
+      });
+    }
+    const now = new Date().toISOString();
+    const clean = req.terms.map((t) => t.trim()).filter(Boolean);
+    if (req.schedule_on_calendar) {
+      const created: ScheduledKeyword[] = clean.map((term, i) => ({
+        id: `sched-scale-${Date.now()}-${i}`,
+        product_id: req.product_id,
+        keyword: term,
+        search_volume: null,
+        demand_tier: "medium",
+        difficulty: 30,
+        opportunity_score: 75,
+        volume_source: "autocomplete_serp",
+        article_type: "guide",
+        article_subtype: "reference",
+        target_length: "auto",
+        quality_questions_json: "[]",
+        generation_source: "playbook",
+        generation_context: req.hub_id,
+        utc_scheduled_date:
+          req.start_date_utc || new Date().toISOString().slice(0, 10),
+        slot_index: i % 3,
+        quality_answers_json: "{}",
+        status: "scheduled",
+        article_id: null,
+        error_message: null,
+        hold_for_human_review: false,
+        content_collection: req.hub_id,
+        target_path_prefix: req.target_path_prefix ?? `/${req.hub_id}`,
+        created_at: now,
+        updated_at: now,
+      }));
+      mockStore.scheduledKeywords.push(...created);
+      return { added_to_backlog: 0, scheduled: created };
+    }
+    for (const term of clean) {
+      mockStore.storedKeywords.push({
+        id: `kw-scale-${Date.now()}-${Math.random()}`,
+        product_id: req.product_id,
+        keyword: term,
+        search_volume: null,
+        demand_tier: "medium",
+        difficulty: 30,
+        opportunity_score: 75,
+        volume_source: "autocomplete_serp",
+        article_type: "guide",
+        article_subtype: "reference",
+        target_length: "auto",
+        quality_questions_json: "[]",
+        generation_source: "playbook",
+        generation_context: req.hub_id,
+        content_collection: req.hub_id,
+        target_path_prefix: req.target_path_prefix ?? `/${req.hub_id}`,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+    return { added_to_backlog: clean.length, scheduled: [] };
+  },
+
+  async verifyCmsSchema(
+    productId: string,
+    hubId: ContentCollection,
+    integrationId?: string | null,
+    cmsCollectionOverride?: string | null
+  ): Promise<CmsSchemaCheckReport> {
+    if (isTauriRuntime()) {
+      return invoke<CmsSchemaCheckReport>("verify_cms_schema", {
+        productId,
+        hubId,
+        integrationId: integrationId ?? null,
+        cmsCollectionOverride: cmsCollectionOverride ?? null,
+      });
+    }
+    const target = (cmsCollectionOverride || hubId).trim();
+    const intg =
+      mockStore.integrations.find(
+        (i) => i.id === integrationId || (i.product_id === productId && i.is_default)
+      ) ?? null;
+    return {
+      integration_id: intg?.id ?? null,
+      integration_kind: intg?.kind ?? null,
+      target_collection: target,
+      status: intg ? "missing_schema" : "unconfigured",
+      summary: intg
+        ? `Collection \`${target}\` is not yet created in ${intg.name}.`
+        : "No CMS integration configured.",
+      checks: [
+        {
+          field: "collection",
+          status: "missing",
+          detail: `${target} not found`,
+        },
+      ],
+      recommended_schema_snippet: `// Schema for ${target}\nexport const ${hubId}Schema = { name: '${target}', type: 'document' };`,
+      setup_instructions: [
+        `Create the \`${target}\` schema/collection in your CMS and click Verify Schema again.`,
+      ],
+      checked_at: new Date().toISOString(),
+    };
+  },
+
+  async createManualImprovementTask(
+    productId: string,
+    pageUrl: string
+  ): Promise<ImprovementTask> {
+    if (isTauriRuntime()) {
+      return invoke<ImprovementTask>("create_manual_improvement_task", {
+        productId,
+        pageUrl,
+      });
+    }
+    const now = new Date().toISOString();
+    const task: ImprovementTask = {
+      id: `imp-manual-${Date.now()}`,
+      product_id: productId,
+      article_id: null,
+      page_url: pageUrl,
+      slug: pageUrl.split("/").filter(Boolean).pop() || "page",
+      opportunity_type: "content_decay",
+      projected_clicks: 0,
+      baseline_markdown: null,
+      rewrite_brief_json: null,
+      rewritten_markdown: null,
+      rewritten_title: null,
+      rewritten_meta: null,
+      status: "candidate",
+      scheduled_for: null,
+      created_at: now,
+      updated_at: now,
+    };
+    mockStore.improvements.push(task);
+    return task;
   },
 
   async syncProductDesignSystem(

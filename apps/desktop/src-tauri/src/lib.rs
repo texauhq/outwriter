@@ -178,7 +178,8 @@ pub async fn open_desktop_controller(
 
     let engine = OutWriterEngine::new(pool, vault)
         .with_default_cli_runner(Arc::new(runner))
-        .with_default_asset_store(Arc::new(default_assets));
+        .with_default_asset_store(Arc::new(default_assets))
+        .with_assets_dir(data_dir.join("assets"));
 
     Ok(DesktopController::new(
         engine,
@@ -377,6 +378,16 @@ pub fn run() {
             commands::lint_slop_live,
             commands::regenerate_cover,
             commands::publish_article,
+            commands::reaudit_article_facts,
+            commands::transition_article_status,
+            commands::upload_product_logo,
+            commands::delete_product_logo,
+            commands::set_keyword_human_review_hold,
+            commands::get_scalable_pages_overview,
+            commands::update_scalable_hub_config,
+            commands::quick_add_scalable_pages,
+            commands::verify_cms_schema,
+            commands::create_manual_improvement_task,
             commands::get_gsc_connection,
             commands::upsert_gsc_connection,
             commands::delete_gsc_connection,

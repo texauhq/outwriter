@@ -12,8 +12,9 @@ use crate::providers::cli::{CliRequest, CliRunner, StageRole};
 use crate::secrets::Vault;
 use crate::visuals::sanitize::{extract_svg_block, normalize_hex_color, sanitize_artwork_svg};
 use crate::visuals::{
-    BrandDesignTokens, CoverSpec, CoverStyle, InfographicSpec, RenderedVisual, bundled_fontdb,
-    decode_and_transcode_visual, render_cover_png_and_webp_with_tokens, render_infographic,
+    BrandDesignTokens, BrandLogoAsset, CoverSpec, CoverStyle, InfographicSpec, RenderedVisual,
+    bundled_fontdb, encode_dynamic_image, rasterize_logo_to_dynamic_image,
+    render_cover_png_and_webp_with_tokens, render_infographic,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +30,8 @@ pub struct CoverImageRequest {
     pub design_md: Option<String>,
     #[serde(default)]
     pub design_tokens: Option<BrandDesignTokens>,
+    #[serde(default)]
+    pub logo: Option<BrandLogoAsset>,
 }
 
 #[async_trait]
@@ -223,6 +226,7 @@ impl ImageProvider for DeterministicSvgProvider {
                     brand_color: req.brand_color.clone(),
                     brand_name: req.brand_name.clone(),
                     artwork_svg: Some(custom.to_string()),
+                    logo: req.logo.clone(),
                 },
                 tokens,
             );
@@ -236,6 +240,7 @@ impl ImageProvider for DeterministicSvgProvider {
                     brand_color: req.brand_color.clone(),
                     brand_name: req.brand_name.clone(),
                     artwork_svg: Some(cli_artwork),
+                    logo: req.logo.clone(),
                 },
                 tokens,
             )
@@ -250,6 +255,7 @@ impl ImageProvider for DeterministicSvgProvider {
                 brand_color: req.brand_color.clone(),
                 brand_name: req.brand_name.clone(),
                 artwork_svg: None,
+                logo: req.logo.clone(),
             },
             tokens,
         )
@@ -363,7 +369,7 @@ impl ImageProvider for ExternalApiImageProvider {
         })?;
 
         if content_type.starts_with("image/") {
-            return decode_and_transcode_visual(&raw_body);
+            return composite_logo_on_external_image(&raw_body, req.logo.as_ref());
         }
 
         let json_val: serde_json::Value = serde_json::from_slice(&raw_body).map_err(|e| {
@@ -396,8 +402,37 @@ impl ImageProvider for ExternalApiImageProvider {
                 EngineError::External(format!("invalid base64 image from external API: {e}"))
             })?;
 
-        decode_and_transcode_visual(&decoded_bytes)
+        composite_logo_on_external_image(&decoded_bytes, req.logo.as_ref())
     }
+}
+
+fn composite_logo_on_external_image(
+    raw_bytes: &[u8],
+    logo: Option<&BrandLogoAsset>,
+) -> Result<RenderedVisual, EngineError> {
+    let mut canvas = image::load_from_memory(raw_bytes).map_err(|e| {
+        EngineError::External(format!("failed to decode external image payload: {e}"))
+    })?;
+
+    if let Some(asset) = logo
+        && let Ok(resized) = rasterize_logo_to_dynamic_image(
+            asset,
+            if asset.has_wordmark { 360 } else { 88 },
+            88,
+        )
+    {
+        let pad = 16_u32;
+        let pill_w = resized.width() + pad * 2;
+        let pill_h = resized.height() + pad * 2;
+        let mut pill = image::RgbaImage::new(pill_w, pill_h);
+        for px in pill.pixels_mut() {
+            *px = image::Rgba([255, 255, 255, 236]);
+        }
+        image::imageops::overlay(&mut canvas, &pill, 64, 64);
+        image::imageops::overlay(&mut canvas, &resized, 64 + i64::from(pad), 64 + i64::from(pad));
+    }
+
+    encode_dynamic_image(canvas, String::new())
 }
 
 #[cfg(test)]
@@ -452,6 +487,7 @@ mod tests {
             artwork_svg_override: None,
             design_md: None,
             design_tokens: None,
+            logo: None,
         };
 
         // 1. Pure procedural mode (no CLI configured)
@@ -501,6 +537,7 @@ mod tests {
             artwork_svg_override: None,
             design_md: None,
             design_tokens: None,
+            logo: None,
         };
 
         // Valid XML with allowlisted tags that passes `sanitize_artwork_svg` (`inner_xml` non-empty),
@@ -534,6 +571,7 @@ mod tests {
             brand_color: "#4a3fd6".into(),
             brand_name: "AcmeAPI".into(),
             artwork_svg: None,
+            logo: None,
         })
         .unwrap();
         let b64_png = base64::engine::general_purpose::STANDARD.encode(&sample_visual.png_bytes);
@@ -572,6 +610,7 @@ mod tests {
             artwork_svg_override: None,
             design_md: None,
             design_tokens: None,
+            logo: None,
         };
 
         // Missing Vault secret fails before network dispatch
