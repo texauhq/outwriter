@@ -43,6 +43,7 @@ import IntegrationsDoctorView from "./views/IntegrationsDoctorView";
 import KnowledgeView from "./views/KnowledgeView";
 import OnboardingWizard from "./views/OnboardingWizard";
 import PlannerView from "./views/PlannerView";
+import ScalablePagesView from "./views/ScalablePagesView";
 import SettingsView, { SettingsTab } from "./views/SettingsView";
 import BusinessFactsReviewModal from "./components/BusinessFactsReviewModal";
 
@@ -692,6 +693,14 @@ export default function App(): React.ReactElement {
                   <PlannerView
                     product={activeProduct}
                     onOpenArticle={handleOpenArticle}
+                  />
+                )}
+                {activeView === "scalable" && (
+                  <ScalablePagesView
+                    product={activeProduct}
+                    onOpenArticle={handleOpenArticle}
+                    onProductUpdated={handleProductUpdated}
+                    onNavigate={handleNavigate}
                   />
                 )}
                 {activeView === "improvements" && (

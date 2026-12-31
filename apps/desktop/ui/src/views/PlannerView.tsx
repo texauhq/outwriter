@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   BookMarked,
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
   HelpCircle,
+  LayoutGrid,
   MessageSquare,
   Play,
   Send,
@@ -21,9 +23,11 @@ import {
   ScheduledKeyword,
   formatError,
   ipc,
+  parseFactAuditFailClosed,
   stripOutwriterToolFences,
   subscribeDesktopEvent,
 } from "../lib/ipc";
+import BusinessFactsReviewModal from "../components/BusinessFactsReviewModal";
 
 interface PlannerViewProps {
   product: Product;
@@ -62,7 +66,9 @@ export default function PlannerView({
   product,
   onOpenArticle,
 }: PlannerViewProps): React.ReactElement {
-  const [viewMode, setViewMode] = useState<"calendar" | "backlog">("calendar");
+  const [viewMode, setViewMode] = useState<"calendar" | "kanban" | "backlog">(
+    "calendar"
+  );
   const [cursorYear, setCursorYear] = useState<number>(
     () => getTodayUtcParts().year
   );
@@ -70,9 +76,13 @@ export default function PlannerView({
     () => getTodayUtcParts().monthIndex
   );
   const [scheduled, setScheduled] = useState<ScheduledKeyword[]>([]);
+  const [articles, setArticles] = useState<Article[]>([]);
   const [stored, setStored] = useState<KeywordRecord[]>([]);
   const [playbooks, setPlaybooks] = useState<PlaybookDto[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [kanbanToast, setKanbanToast] = useState<string | null>(null);
+  const [factModalArticles, setFactModalArticles] = useState<Article[]>([]);
+  const [showFactModal, setShowFactModal] = useState<boolean>(false);
 
   // Modals & Drawers
   const [showPlaybooks, setShowPlaybooks] = useState<boolean>(false);
@@ -88,6 +98,11 @@ export default function PlannerView({
 
   // Drag-and-drop state
   const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
+  const [draggedKanbanItem, setDraggedKanbanItem] = useState<
+    | { kind: "scheduled"; scheduledId: string }
+    | { kind: "article"; articleId: string }
+    | null
+  >(null);
 
   // Streaming Keyword Research Chat state
   const [activeConversationId, setActiveConversationId] = useState<
@@ -107,12 +122,14 @@ export default function PlannerView({
 
   const loadPlannerData = useCallback(async () => {
     try {
-      const [cal, backlog, pbs] = await Promise.all([
+      const [cal, arts, backlog, pbs] = await Promise.all([
         ipc.listCalendar(product.id),
+        ipc.listArticles(product.id),
         ipc.listStoredKeywords(product.id),
         ipc.listPlaybooks(product.id),
       ]);
       setScheduled(cal);
+      setArticles(arts);
       setStored(backlog);
       setPlaybooks(pbs);
     } catch (err) {
@@ -422,6 +439,18 @@ export default function PlannerView({
             </button>
             <button
               type="button"
+              onClick={() => setViewMode("kanban")}
+              className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-medium ${
+                viewMode === "kanban"
+                  ? "bg-[#4a3fd6] text-white"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Kanban
+            </button>
+            <button
+              type="button"
               onClick={() => setViewMode("backlog")}
               className={`rounded-md px-3 py-1.5 text-xs font-medium ${
                 viewMode === "backlog"
@@ -467,6 +496,12 @@ export default function PlannerView({
           >
             ×
           </button>
+        </div>
+      )}
+
+      {kanbanToast && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-900">
+          {kanbanToast}
         </div>
       )}
 
@@ -568,6 +603,23 @@ export default function PlannerView({
                           <span className="font-medium text-[#4a3fd6]">
                             {sk.status}
                           </span>
+                          {sk.hold_for_human_review && !sk.article_id && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">
+                              Human Review Hold
+                            </span>
+                          )}
+                          {sk.article_id && (() => {
+                            const linked = articles.find(
+                              (a) => a.id === sk.article_id
+                            );
+                            return linked ? (
+                              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700">
+                                {linked.status === "human_review"
+                                  ? "Human Review"
+                                  : linked.status}
+                              </span>
+                            ) : null;
+                          })()}
                         </div>
                         <div className="mt-2.5 flex items-center justify-between gap-1">
                           <div className="flex flex-wrap items-center gap-1">
@@ -628,6 +680,382 @@ export default function PlannerView({
             })}
           </div>
         </div>
+      ) : viewMode === "kanban" ? (
+        (() => {
+          type KanbanColId =
+            | "upcoming"
+            | "in_review"
+            | "human_review"
+            | "completed"
+            | "published";
+
+          const handleKanbanMove = async (
+            item:
+              | { kind: "scheduled"; scheduledId: string }
+              | { kind: "article"; articleId: string },
+            targetCol: KanbanColId
+          ) => {
+            setErrorMessage(null);
+            setKanbanToast(null);
+            try {
+              if (item.kind === "scheduled") {
+                if (targetCol === "human_review") {
+                  await ipc.setKeywordHumanReviewHold(item.scheduledId, true);
+                  setKanbanToast(
+                    "Keyword marked for Human Review. It will auto-generate on its due date and pause for review."
+                  );
+                } else if (targetCol === "upcoming") {
+                  await ipc.setKeywordHumanReviewHold(item.scheduledId, false);
+                  setKanbanToast("Keyword returned to automated Upcoming queue.");
+                }
+                await loadPlannerData();
+                return;
+              }
+
+              const art = articles.find((a) => a.id === item.articleId);
+              if (!art) return;
+
+              if (targetCol === "human_review") {
+                await ipc.transitionArticleStatus(art.id, "human_review");
+                setKanbanToast(`Moved "${art.title}" to Human Review.`);
+              } else if (targetCol === "in_review") {
+                await ipc.transitionArticleStatus(art.id, "draft");
+                setKanbanToast(`Moved "${art.title}" to In Review.`);
+              } else if (targetCol === "completed") {
+                const fact = parseFactAuditFailClosed(art.fact_audit_json);
+                if (!fact.passed) {
+                  setFactModalArticles([art]);
+                  setShowFactModal(true);
+                  return;
+                }
+                await ipc.transitionArticleStatus(art.id, "ready");
+                setKanbanToast(`Marked "${art.title}" as Completed (ready).`);
+              } else if (targetCol === "published") {
+                const fact = parseFactAuditFailClosed(art.fact_audit_json);
+                if (!fact.passed && !art.force_published) {
+                  setFactModalArticles([art]);
+                  setShowFactModal(true);
+                  return;
+                }
+                if (art.status !== "ready" && art.status !== "published") {
+                  await ipc.transitionArticleStatus(art.id, "ready");
+                }
+                const receipt = await ipc.publishArticle(
+                  art.id,
+                  null,
+                  art.status === "published" ? "update" : "create"
+                );
+                setKanbanToast(receipt.message);
+              }
+              await loadPlannerData();
+            } catch (err) {
+              const msg = formatError(err);
+              setErrorMessage(msg);
+              if (
+                item.kind === "article" &&
+                msg.toLowerCase().includes("fact")
+              ) {
+                const art = articles.find((a) => a.id === item.articleId);
+                if (art) {
+                  setFactModalArticles([art]);
+                  setShowFactModal(true);
+                }
+              }
+            }
+          };
+
+          const upcomingKeywords = scheduled.filter(
+            (sk) =>
+              !sk.article_id &&
+              !sk.hold_for_human_review &&
+              sk.status === "scheduled"
+          );
+          const generatingKeywords = scheduled.filter(
+            (sk) => !sk.article_id && sk.status === "generating"
+          );
+          const heldKeywords = scheduled.filter(
+            (sk) => !sk.article_id && sk.hold_for_human_review
+          );
+          const inReviewArticles = articles.filter(
+            (a) => a.status === "draft" || a.status === "publish_failed"
+          );
+          const humanReviewArticles = articles.filter(
+            (a) => a.status === "human_review"
+          );
+          const completedArticles = articles.filter((a) => a.status === "ready");
+          const publishedArticles = articles.filter(
+            (a) => a.status === "published"
+          );
+
+          const columns: {
+            id: KanbanColId;
+            title: string;
+            subtitle: string;
+            accentClass: string;
+            count: number;
+          }[] = [
+            {
+              id: "upcoming",
+              title: "Upcoming",
+              subtitle: "Auto-runs on due date",
+              accentClass: "border-t-slate-400",
+              count: upcomingKeywords.length,
+            },
+            {
+              id: "in_review",
+              title: "In Review",
+              subtitle: "Draft / QA checks",
+              accentClass: "border-t-indigo-500",
+              count: generatingKeywords.length + inReviewArticles.length,
+            },
+            {
+              id: "human_review",
+              title: "Human Review",
+              subtitle: "Paused for manual sign-off",
+              accentClass: "border-t-amber-500",
+              count: heldKeywords.length + humanReviewArticles.length,
+            },
+            {
+              id: "completed",
+              title: "Completed",
+              subtitle: "Ready to publish",
+              accentClass: "border-t-sky-500",
+              count: completedArticles.length,
+            },
+            {
+              id: "published",
+              title: "Published",
+              subtitle: "Live on CMS",
+              accentClass: "border-t-emerald-500",
+              count: publishedArticles.length,
+            },
+          ];
+
+          const renderScheduledCard = (
+            sk: ScheduledKeyword,
+            held: boolean
+          ) => (
+            <div
+              key={`sk-${sk.id}`}
+              draggable
+              onDragStart={() =>
+                setDraggedKanbanItem({ kind: "scheduled", scheduledId: sk.id })
+              }
+              className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs shadow-2xs"
+            >
+              <div className="font-semibold text-slate-900">{sk.keyword}</div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
+                <span>Due {sk.utc_scheduled_date}</span>
+                <span>·</span>
+                <span>KD {sk.difficulty}</span>
+              </div>
+              {held && (
+                <div className="mt-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                  Auto-generates on due date &rarr; pauses here
+                </div>
+              )}
+              <div className="mt-2 flex flex-wrap items-center gap-1">
+                {held ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleKanbanMove(
+                        { kind: "scheduled", scheduledId: sk.id },
+                        "upcoming"
+                      )
+                    }
+                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    Return to Upcoming
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleKanbanMove(
+                        { kind: "scheduled", scheduledId: sk.id },
+                        "human_review"
+                      )
+                    }
+                    className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900 hover:bg-amber-100"
+                  >
+                    Hold for Human Review
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+
+          const renderArticleCard = (art: Article, col: KanbanColId) => {
+            const fact = parseFactAuditFailClosed(art.fact_audit_json);
+            return (
+              <div
+                key={`art-${art.id}`}
+                draggable
+                onDragStart={() =>
+                  setDraggedKanbanItem({ kind: "article", articleId: art.id })
+                }
+                className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs shadow-2xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenArticle(art)}
+                  className="text-left font-semibold text-slate-900 hover:text-[#4a3fd6]"
+                >
+                  {art.title}
+                </button>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
+                  <span>{art.keyword}</span>
+                  <span>·</span>
+                  <span>SEO {art.seo_score}/100</span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  {!fact.passed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFactModalArticles([art]);
+                        setShowFactModal(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-200"
+                    >
+                      <AlertTriangle className="h-3 w-3" />
+                      Fact Audit Blocked
+                    </button>
+                  )}
+                  {art.force_published && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                      Force Pushed
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenArticle(art)}
+                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    Open
+                  </button>
+                  {col !== "human_review" && col !== "published" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleKanbanMove(
+                          { kind: "article", articleId: art.id },
+                          "human_review"
+                        )
+                      }
+                      className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900 hover:bg-amber-100"
+                    >
+                      Human Review
+                    </button>
+                  )}
+                  {col === "human_review" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleKanbanMove(
+                          { kind: "article", articleId: art.id },
+                          "completed"
+                        )
+                      }
+                      className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-700"
+                    >
+                      Approve
+                    </button>
+                  )}
+                  {col !== "published" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleKanbanMove(
+                          { kind: "article", articleId: art.id },
+                          "published"
+                        )
+                      }
+                      className="rounded bg-[#4a3fd6] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-[#3d33b8]"
+                    >
+                      Publish
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          };
+
+          return (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3 xl:grid-cols-5">
+              {columns.map((col) => (
+                <div
+                  key={col.id}
+                  data-testid={`kanban-col-${col.id}`}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (draggedKanbanItem) {
+                      const item = draggedKanbanItem;
+                      setDraggedKanbanItem(null);
+                      void handleKanbanMove(item, col.id);
+                    }
+                  }}
+                  className={`flex min-h-[380px] flex-col rounded-xl border border-slate-200 border-t-4 ${col.accentClass} bg-slate-50/70 p-3`}
+                >
+                  <div className="mb-3 flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">
+                        {col.title}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {col.subtitle}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200">
+                      {col.count}
+                    </span>
+                  </div>
+
+                  <div className="flex-1 space-y-2">
+                    {col.id === "upcoming" &&
+                      upcomingKeywords.map((sk) =>
+                        renderScheduledCard(sk, false)
+                      )}
+                    {col.id === "in_review" && (
+                      <>
+                        {generatingKeywords.map((sk) =>
+                          renderScheduledCard(sk, false)
+                        )}
+                        {inReviewArticles.map((art) =>
+                          renderArticleCard(art, "in_review")
+                        )}
+                      </>
+                    )}
+                    {col.id === "human_review" && (
+                      <>
+                        {heldKeywords.map((sk) => renderScheduledCard(sk, true))}
+                        {humanReviewArticles.map((art) =>
+                          renderArticleCard(art, "human_review")
+                        )}
+                      </>
+                    )}
+                    {col.id === "completed" &&
+                      completedArticles.map((art) =>
+                        renderArticleCard(art, "completed")
+                      )}
+                    {col.id === "published" &&
+                      publishedArticles.map((art) =>
+                        renderArticleCard(art, "published")
+                      )}
+                    {col.count === 0 && (
+                      <div className="rounded-lg border border-dashed border-slate-200 py-8 text-center text-[11px] text-slate-400">
+                        Drop items here
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        })()
       ) : (
         /* Stored Keywords Backlog Tab */
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -963,6 +1391,24 @@ export default function PlannerView({
           </form>
         </div>
       )}
+
+      <BusinessFactsReviewModal
+        open={showFactModal}
+        productName={product.name}
+        articles={factModalArticles}
+        onClose={() => setShowFactModal(false)}
+        onOpenEditor={(art) => {
+          setShowFactModal(false);
+          onOpenArticle(art);
+        }}
+        onArticleUpdated={() => {
+          void loadPlannerData();
+        }}
+        onPublished={(_art, message) => {
+          setKanbanToast(message);
+          void loadPlannerData();
+        }}
+      />
     </div>
   );
 }
